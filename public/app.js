@@ -1109,6 +1109,58 @@ function lockWarning() {
 
 // Odotusnäyttö: osallistuja on lukinnut vastauksensa, ja seuraava vaihe ei ole vielä alkanut.
 // Sivu päivittää tilan 15 sekunnin välein, joten uusi vaihe tulee näkyviin itsestään.
+// Odotustilan esikatselu: lukinnut osallistuja voi selata vaiheen kaikkia ehdotuksia (vain luku, ei äänimääriä,
+// joten tulokset eivät paljastu). Vaiheet 1–2: kategoriat, 3–4: ehdokkaat liitteineen, 5: finalistit.
+let waitPreview = false;
+const WAIT_PREVIEW_LABEL = { 1: 'Esikatsele kaikkia kategoriaehdotuksia', 2: 'Esikatsele äänestettäviä kategorioita', 3: 'Esikatsele kaikkia ehdokasehdotuksia', 4: 'Esikatsele kaikkia ehdokkaita', 5: 'Esikatsele finalisteja' };
+const waitPreviewCount = () => (state.phase <= 2 ? state.categories.length : state.nominees.length);
+function waitPreviewButton() {
+  const n = waitPreviewCount();
+  if (!n || !WAIT_PREVIEW_LABEL[state.phase]) return '';
+  return `<button class="btn btn--secondary btn--sm" data-act="wait-preview" aria-expanded="${waitPreview}" aria-controls="wait-preview">${waitPreview ? 'Piilota esikatselu' : `${WAIT_PREVIEW_LABEL[state.phase]} (${n})`}</button>`;
+}
+function waitPreviewView() {
+  const s = state;
+  if (!waitPreview || !waitPreviewCount()) return '';
+  const title = { 1: 'Kategoriaehdotukset', 2: 'Äänestettävät kategoriat', 3: 'Ehdokasehdotukset', 4: 'Ehdokkaat', 5: 'Finalistit' }[s.phase];
+  let body;
+  if (s.phase <= 2) {
+    const cats = [...s.categories].sort((a, b) => (b.fixed - a.fixed) || (b.mine - a.mine) || a.name.localeCompare(b.name, 'fi'));
+    body = `<div class="list">${cats.map((c) => `
+      <div class="item ${c.mine ? 'is-voted' : ''}">
+        <div>
+          <div class="title">${esc(c.name)} ${c.fixed ? '<span class="tag tag--gold">Mukana aina</span>' : ''} ${c.mine ? '<span class="tag">Sinun ehdotuksesi</span>' : ''}</div>
+          ${c.description ? `<p>${esc(c.description)}</p>` : ''}
+        </div>
+      </div>`).join('')}</div>`;
+  } else {
+    const anyVideo = s.nominees.some(hasVideo);
+    body = `${anyVideo && canHover ? `<div class="row cat-vid-row">${soundToggle()}</div>` : ''}
+      ${s.categories.map((c) => {
+        const noms = s.nominees.filter((n) => n.categoryId === c.id).sort((a, b) => a.name.localeCompare(b.name, 'fi') || a.reason.localeCompare(b.reason, 'fi'));
+        return `
+        <div class="wp-cat">
+          <header class="cat-head"><p class="eyebrow">${esc(c.name)} · ${noms.length}</p>${c.description ? `<p class="muted" style="margin:0">${esc(c.description)}</p>` : ''}</header>
+          ${noms.length ? `<div class="nom-grid">${noms.map((n) => `
+            <article class="nom-card ${hasVideo(n) ? 'vid-hover' : ''}">
+              <div class="nom-media">${nomMedia(n)}${n.mine ? '<span class="tag nom-tag">Sinun ehdotuksesi</span>' : ''}</div>
+              <div class="nom-body"><h3 class="h3">${esc(n.name)}</h3><p>${esc(n.reason)}</p></div>
+            </article>`).join('')}</div>` : '<div class="empty">Ei ehdotuksia tähän kategoriaan.</div>'}
+        </div>`;
+      }).join('')}`;
+  }
+  return `
+  <section class="section wait-preview" id="wait-preview" aria-label="Esikatselu: ${esc(title)}">
+    <header class="hero-head screen-center">
+      <p class="eyebrow">Esikatselu · vain katselu</p>
+      <h2 class="h2">${esc(title)}</h2>
+      <p class="muted" style="margin:0">Vastauksesi on lukittu, joten tässä voit vain selata. Uudet ehdotukset ilmestyvät tähän itsestään.</p>
+    </header>
+    ${body}
+    <div class="wait-preview-btn"><button class="btn btn--ghost" data-act="wait-preview" aria-expanded="true">Piilota esikatselu</button></div>
+  </section>`;
+}
+
 function waitingView() {
   const s = state;
   let rows = [];
@@ -1157,8 +1209,10 @@ function waitingView() {
             <p lang="en">Your support request has been forwarded to an administrator. Please check again later.</p>
           </div>`
         : `<div class="unlock-ask"><p class="small muted" style="margin:0">Haluatko muuttaa jotain?</p><button class="btn btn--secondary btn--sm" data-act="unlock-request">Pyydä lukon avausta</button></div>`}
+      ${waitPreviewButton() ? `<div class="wait-preview-btn">${waitPreviewButton()}</div>` : ''}
     </div>
   </section>
+  ${waitPreviewView()}
   ${feedbackView(true)}`;
 }
 
@@ -2318,6 +2372,12 @@ document.addEventListener('click', async (e) => {
     case 'nom-image-pick': uploadTarget = { target: 'nomdraft', id: t.dataset.cat }; photoInput.click(); break; // heti klikkauksessa (iOS)
     case 'nom-media-remove': discardItem(t.dataset.cat, t.dataset.lid); render(); break;
     case 'nom-media': openNomMedia(id); break;
+    case 'wait-preview': {
+      waitPreview = !waitPreview; render();
+      const el = waitPreview ? document.getElementById('wait-preview') : document.querySelector('.lock-panel');
+      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      break;
+    }
     case 'auto-finalists':
       if (confirm(`Valitaanko jokaiseen kategoriaan ${state.limits.finalists} eniten ääniä saanutta finalistiksi? Nykyiset finalistivalinnat korvataan.`)) await api('POST', '/api/admin/nominees/auto-finalists', {}).catch(() => {});
       break;
