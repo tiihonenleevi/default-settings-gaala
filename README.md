@@ -1,5 +1,34 @@
 # HerrasmiesKlubi Gaala
 
+![Node.js 18+](https://img.shields.io/badge/node-%E2%89%A518-339933?logo=node.js&logoColor=white)
+![No dependencies](https://img.shields.io/badge/npm%20dependencies-0-brightgreen)
+![Docker](https://img.shields.io/badge/Docker-ready-2496ED?logo=docker&logoColor=white)
+
+> **In English:** a self-hosted voting web app for a friend group's annual awards gala. Participants
+> suggest award categories, vote on them, nominate each other with photos and videos, rank the
+> nominees and pick the winners over six admin-controlled phases. The finished results go to a
+> **Hall of Fame** of past galas, and every trophy gets a **QR code** that opens its own podium page.
+>
+> **Highlights**
+> - **No npm dependencies:** the server (~2,100 lines) uses only Node's built-in modules, and the
+>   frontend (~3,100 lines) is plain JavaScript with no framework
+> - **Six-phase voting** with a lock-in step for each phase, a points system for the rankings and
+>   tie-breaking, and anonymous voting (only admins see who voted for whom)
+> - **Media pipeline:** photo cropping in the browser (iPhone HEIC included), and video uploads
+>   streamed to disk and converted in the background with **ffmpeg** (HEVC/HDR to H.264, location
+>   data removed)
+> - **Discord webhooks** for admin alerts, reminders and a daily bilingual status post
+> - **Security:** personal login codes, constant-time code checks, login rate limiting, a server
+>   bound to localhost and shared over **Tailscale**
+> - QR codes exported as PNG and as **SVG for 3D printing** (sized for Fusion 360), so the codes
+>   can be printed into the trophies
+> - Runs as a **Docker** container or a **systemd** service; all data lives in one JSON file and
+>   two media folders
+>
+> Built together with [TiihonenK](https://github.com/TiihonenK). The documentation below is in Finnish.
+
+---
+
 Järjestäjä: Default Settings Oy.
 
 Kaveriporukan palkintogaalan äänestyssivu. Ei riippuvuuksia: tarvitaan vain Node.js 18 tai uudempi. Data tallentuu tiedostoon `data/db.json`.
