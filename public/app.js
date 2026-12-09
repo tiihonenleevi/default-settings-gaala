@@ -94,7 +94,7 @@ function render() {
 // Jokainen hallinnan kortti taittuu otsikkoonsa (kuten Hall of Fame -vuodet). Kortteja ei tarvitse merkitä erikseen:
 // piirron jälkeen jokainen hallinnan lohko, jonka alussa on otsikko (.eyebrow), muutetaan avattavaksi. Auki olevat
 // muistetaan tässä selaimessa (localStorage), joten valinta säilyy uudelleenpiirroissa ja sivun latauksissa.
-const FOLD_DEFAULT_OPEN = ['Vaihe', 'Osallistujat']; // pienet yhteenvetokortit oletuksena auki
+const FOLD_DEFAULT_OPEN = ['Vaihe', 'Osallistujat', 'Finaaliäänestys', 'Palautekysely']; // pienet yhteenvetokortit oletuksena auki
 let foldState = (() => { try { return JSON.parse(localStorage.getItem('gaalaFold') || '{}') || {}; } catch { return {}; } })();
 const saveFolds = () => { try { localStorage.setItem('gaalaFold', JSON.stringify(foldState)); } catch {} };
 // Avain otsikosta ilman muuttuvia lukuja: "Kategoriat · jatkoon 3 / 4" → "Kategoriat"
@@ -1480,6 +1480,36 @@ function phaseRanking() {
   }).join('');
 }
 
+// Hallinta: finaaliäänestys omana osionaan (vain finalistit). Äänet ja äänestäjät piilossa, kunnes spoileri avataan;
+// äänestäjän vieressä on nappi, jolla admin voi poistaa yksittäisen finaaliäänen.
+function finalVotesAdminView(cats) {
+  const a = state.admin;
+  const voters = a.voters ? a.voters.p5 : 0;
+  return `
+  <div style="display:grid;gap:12px">
+    <div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:center">
+      <p class="eyebrow">Finaaliäänestys · ${voters} äänestänyt</p>
+      <label class="check small"><input type="checkbox" data-act="toggle-final-counts" ${showFinalCounts ? 'checked' : ''}> Näytä äänet ja äänestäjät (spoileri)</label>
+    </div>
+    ${cats.map((c) => {
+      const fins = a.nominees.filter((n) => n.categoryId === c.id && n.finalist).sort((x, y) => (showFinalCounts ? y.finalVotes - x.finalVotes : 0) || x.name.localeCompare(y.name, 'fi'));
+      const total = fins.reduce((t, n) => t + n.finalVotes, 0);
+      const max = Math.max(1, ...fins.map((n) => n.finalVotes));
+      return `<div class="table-wrap"><table>
+        <thead><tr><th colspan="${showFinalCounts ? 3 : 1}">${esc(c.name)} · ${fins.length} finalistia${showFinalCounts ? ` · ${total} ääntä` : ''}</th></tr></thead>
+        <tbody>${fins.map((n) => `
+          <tr>
+            <td><div class="adm-entry">${portrait(n, 'thumb')}<div><b style="font-weight:500">${esc(n.name)}</b>${n.reason ? `<div class="small muted">${esc(n.reason)}</div>` : ''}</div></div></td>
+            ${showFinalCounts ? `
+            <td style="width:40%"><div class="bar"><i style="width:${(n.finalVotes / max) * 100}%"></i></div>
+              ${n.finalVoters.length ? `<div class="voters fin-voters">${n.finalVoters.map((v) => `<span class="fin-voter">${esc(v.name)}<button class="btn btn--ghost btn--xs" data-act="del-final-vote" data-user="${v.id}" data-cat="${c.id}" data-name="${esc(v.name)}" data-nom="${esc(n.name)}" aria-label="Poista käyttäjän ${esc(v.name)} ääni" title="Poista ääni">✕</button></span>`).join('')}</div>` : ''}</td>
+            <td class="num" style="color:var(--gold-text)">${n.finalVotes}</td>` : ''}
+          </tr>`).join('') || `<tr><td class="muted">Ei finalisteja.</td></tr>`}</tbody>
+      </table></div>`;
+    }).join('')}
+  </div>`;
+}
+
 // Vaihe 5: finaali pystykortteina. Koko kortti on valintanappi (radio), joten valinta toimii myös näppäimistöllä.
 function phaseFinal() {
   const s = state;
@@ -1578,12 +1608,13 @@ function adminView() {
       </table></div>
     </div>
 
+    ${s.phase >= 5 ? finalVotesAdminView(advanced) : ''}
+
     ${s.phase >= 3 ? `
     <div style="display:grid;gap:12px">
       <div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:center">
         <p class="eyebrow">Ehdokkaat · valitse finalistit</p>
         <button class="btn btn--secondary btn--sm" data-act="auto-finalists">Valitse ${L.finalists} eniten pisteitä saanutta jokaiseen</button>
-        ${s.phase >= 5 ? `<label class="check small"><input type="checkbox" data-act="toggle-final-counts" ${showFinalCounts ? 'checked' : ''}> Näytä finaalin äänet (spoileri)</label>` : ''}
       </div>
       ${advanced.map((c) => {
         // Järjestys pisteiden mukaan; tasapisteissä enemmän 1. sijoja, sitten 2. sijoja (sama kuin automaattivalinnassa)
@@ -1591,7 +1622,7 @@ function adminView() {
         const max = Math.max(1, ...noms.map((n) => n.points));
         const fin = noms.filter((n) => n.finalist).length;
         return `<div class="table-wrap"><table>
-          <thead><tr><th colspan="${s.phase >= 5 && showFinalCounts ? 6 : 5}">${esc(c.name)} · ${fin} finalistia</th></tr></thead>
+          <thead><tr><th colspan="5">${esc(c.name)} · ${fin} finalistia</th></tr></thead>
           <tbody>${noms.map((n) => `
             <tr data-drop-target="nom" data-drop-id="${n.id}">
               <td style="width:1%"><input type="checkbox" class="check" style="width:18px;height:18px;accent-color:var(--gold)" data-act="finalist" data-id="${n.id}" ${n.finalist ? 'checked' : ''} aria-label="Finalisti: ${esc(n.name)}"></td>
@@ -1599,7 +1630,6 @@ function adminView() {
                 <div class="photo-actions">${photoButton('nom', n.id, n.ownPhoto ? 'Vaihda kortin kuva' : 'Kortin oma kuva')}${n.photo ? `<button class="btn btn--ghost" data-act="crop-open" data-target="nom" data-id="${n.id}">Rajaa ja esikatsele</button>` : ''}${n.ownPhoto ? `<button class="btn btn--ghost" data-act="photo-del" data-target="nom" data-id="${n.id}">Poista kortin kuva</button>` : ''}</div></div></div>`}</td>
               <td style="width:25%"><div class="bar"><i style="width:${(n.points / max) * 100}%"></i></div>${n.points ? `<div class="small muted rank-split">1.×${n.places[0]} · 2.×${n.places[1]} · 3.×${n.places[2]}</div>` : ''}${n.rankVoters.length ? `<div class="voters">${[1, 2, 3].map((pl) => { const v = n.rankVoters.filter((x) => x.place === pl).map((x) => x.name); return v.length ? `${pl}.: ${esc(v.join(', '))}` : ''; }).filter(Boolean).join(' · ')}</div>` : ''}</td>
               <td class="num">${n.points} p</td>
-              ${s.phase >= 5 && showFinalCounts ? `<td class="num" style="color:var(--gold-text)">${n.finalist ? n.finalVotes + ' fin.' : ''}${n.finalVoters.length ? `<div class="voters">${esc(n.finalVoters.join(', '))}</div>` : ''}</td>` : ''}
               <td class="act">${isEditing('nom', n.id, true) ? '' : `${editButton('nom', n.id, true)}<button class="btn btn--ghost" data-act="del-nom" data-id="${n.id}" aria-label="Poista ${esc(n.name)}">Poista</button>`}</td>
             </tr>`).join('') || `<tr><td colspan="6" class="muted">Ei ehdokkaita.</td></tr>`}</tbody>
         </table></div>`;
@@ -2306,7 +2336,7 @@ function resultsView() {
       <thead><tr><th colspan="3">${esc(cat.name)}</th></tr></thead>
       <tbody>${noms.map((n) => `
         <tr>
-          <td><b style="font-weight:500">${esc(n.name)}</b> ${winners.includes(n.id) ? '<span class="tag tag--red">Voittaja</span>' : ''}${n.reason ? `<div class="small muted">${esc(n.reason)}</div>` : ''}<div class="voters">${n.finalVoters.length ? `Äänestäjät: ${esc(n.finalVoters.join(', '))}` : 'Ei ääniä'}</div></td>
+          <td><b style="font-weight:500">${esc(n.name)}</b> ${winners.includes(n.id) ? '<span class="tag tag--red">Voittaja</span>' : ''}${n.reason ? `<div class="small muted">${esc(n.reason)}</div>` : ''}<div class="voters">${n.finalVoters.length ? `Äänestäjät: ${esc(n.finalVoters.map((v) => v.name).join(', '))}` : 'Ei ääniä'}</div></td>
           <td class="num">${n.finalVotes} ${n.finalVotes === 1 ? 'ääni' : 'ääntä'}</td>
         </tr>`).join('') || '<tr><td class="muted">Ei finalisteja.</td></tr>'}</tbody>
     </table></div>`).join('')}
@@ -2315,7 +2345,7 @@ function resultsView() {
 
 function resultsText() {
   return results().map(({ cat, noms, winners }) => {
-    const lines = noms.map((n) => `${winners.includes(n.id) ? '★ ' : '  '}${n.name}${n.reason ? ' – ' + n.reason : ''} (${n.finalVotes}${n.finalVoters.length ? ': ' + n.finalVoters.join(', ') : ''})`);
+    const lines = noms.map((n) => `${winners.includes(n.id) ? '★ ' : '  '}${n.name}${n.reason ? ' – ' + n.reason : ''} (${n.finalVotes}${n.finalVoters.length ? ': ' + n.finalVoters.map((v) => v.name).join(', ') : ''})`);
     return `${cat.name}\n${lines.join('\n')}`;
   }).join('\n\n');
 }
@@ -2372,6 +2402,9 @@ document.addEventListener('click', async (e) => {
       await api('POST', '/api/final', { categoryId: n.categoryId, nomineeId: null }).then(() => toast('Valinta poistettu.')).catch(() => {});
       break;
     }
+    case 'del-final-vote':
+      if (confirm(`Poistetaanko käyttäjän ${t.dataset.name} finaaliääni (${t.dataset.nom})?`)) await api('DELETE', `/api/admin/final-votes/${t.dataset.user}/${t.dataset.cat}`, {}).catch(() => {});
+      break;
     case 'logout': await api('POST', '/api/logout', {}); state = { ...state, me: null }; render(); break;
     case 'vote-cat': if (isTest()) { simulate('vote-cat', { id }); break; } await api('POST', `/api/categories/${id}/vote`, {}).catch(() => {}); break;
     case 'rank': {

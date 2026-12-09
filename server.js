@@ -765,7 +765,7 @@ function adminView() {
       points: (scores[n.id] || {}).points || 0, places: (scores[n.id] || {}).places || [0, 0, 0],
       rankVoters: showVoters && scores[n.id] ? scores[n.id].voters.map((x) => ({ name: userName(x.userId), place: x.place })).sort((a, b) => a.place - b.place || a.name.localeCompare(b.name, 'fi')) : [],
       finalVotes: fin[n.id] || 0, byName: userName(n.by),
-      finalVoters: db.settings.phase >= 5 ? Object.entries(db.finalVotes).filter(([, v]) => v[n.categoryId] === n.id).map(([uid]) => userName(uid) || 'poistettu').sort((a, b) => a.localeCompare(b, 'fi')) : [] })),
+      finalVoters: db.settings.phase >= 5 ? Object.entries(db.finalVotes).filter(([, v]) => v[n.categoryId] === n.id).map(([uid]) => ({ id: uid, name: userName(uid) || 'poistettu', at: ((db.finalVoteAt || {})[uid] || {})[n.categoryId] || null })).sort((a, b) => a.name.localeCompare(b.name, 'fi')) : [] })),
     safeMode: !!db.settings.safeMode,
     videos: (db.videos || []).filter((v) => !v.draft && (videoNominee(v) || db.users[v.personId])).map(videoView),
     videoInfo: { ffmpeg: !!ffmpegOk, maxMb: VIDEO_MAX_MB, queue: videoQueue.length + (videoJob ? 1 : 0) },
@@ -1060,6 +1060,17 @@ route('POST', '/api/final', ({ user, body }) => {
   writeDb();
   return stateFor(user);
 });
+
+// Admin: yksittäisen finaaliäänen poisto (osallistujan ääni yhdessä kategoriassa)
+route('DELETE', '/api/admin/final-votes/:userId/:categoryId', ({ user, params }) => {
+  const mine = db.finalVotes[params.userId];
+  if (!mine || !mine[params.categoryId]) fail(404, 'Ääntä ei löydy.');
+  delete mine[params.categoryId];
+  if ((db.finalVoteAt || {})[params.userId]) delete db.finalVoteAt[params.userId][params.categoryId];
+  if (!Object.keys(mine).length) { delete db.finalVotes[params.userId]; if (db.finalVoteAt) delete db.finalVoteAt[params.userId]; }
+  writeDb();
+  return { ...stateFor(user), notice: 'Finaaliääni poistettu.' };
+}, { admin: true });
 
 // Vastausten lukitus ("Lukko sisään"): vahvistaa, että osallistuja on valmis tämän vaiheen kanssa.
 // Lukituksen jälkeen vaiheen ääniä ja ehdotuksia ei voi muuttaa; järjestäjä voi avata lukon hallinnasta.

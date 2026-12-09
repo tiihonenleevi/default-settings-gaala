@@ -1242,3 +1242,7 @@ button.vid-media:focus-visible { outline: 2px solid var(--focus); outline-offset
 /* Liitteiden määrä oikeaan yläkulmaan; jos kortissa on "Sinun ehdotuksesi" tai sijamerkki, sen alle */
 .nom-media:has(.nom-tag) .media-count, .nom-media:has(.rank-badge) .media-count { top: 46px; }
 .wait-preview .cat-vid-row { justify-content: center; }
+/* Hallinta: finaaliäänestäjät poistonapein */
+.fin-voters { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.fin-voter { display: inline-flex; align-items: center; gap: 2px; padding: 2px 4px 2px 10px; border: 1px solid var(--border); border-radius: var(--radius-pill); }
+.fin-voter .btn { padding: 2px 6px; min-height: 0; font-size: 11px; line-height: 1; }
