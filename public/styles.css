@@ -476,6 +476,7 @@ td .edit-form { padding-block: 4px; }
   color: var(--gold-light); border: 1px solid rgba(210, 175, 87, 0.45);
 }
 .final-card:has(input:checked) .final-pick { background: var(--gold-gradient); color: var(--on-gold); border-color: transparent; font-weight: 600; }
+.final-unpick { display: block; margin: -6px 14px 12px; text-align: center; }
 @media (max-width: 520px) { .final-photo > span { width: 64px; height: 64px; font-size: 36px; } .final-body { padding: 12px 12px 6px; } .final-body b { font-size: 19px; } .final-pick { margin: 6px 10px 10px; letter-spacing: 0.1em; } }
 
 /* ---------- Hallinta: kuvat ja ehdottajat ---------- */

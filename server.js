@@ -58,6 +58,7 @@ function emptyDb() {
     nomRankAt: {}, // milloin kategorian sijoitusta viimeksi muutettiin: { userId: { categoryId: aikaleima } }
     finalVotes: {},
     finalVoteAt: {}, // milloin finaaliääni annettiin: { userId: { categoryId: aikaleima } }
+    survey: {}, // finaalin jälkeinen palautekysely: { userId: { ideas, worked, budget: 'yes'|'no'|'maybe'|'', free, at } }
     feedback: [], // palautteet: { id, userId, phase, text, createdAt }; phase 1–5 = odotustila lukituksen jälkeen, 6 = suljettu
     // Profiilikuvien versiot: kaikki ehdotetut, adminin lisäämät ja aiemmat kuvat säilyvät, ja admin voi vaihtaa niiden välillä.
     // { id, personId, by, image, crop, source: 'suggestion' | 'admin' | 'previous', withdrawn, createdAt }
@@ -706,6 +707,7 @@ function stateFor(user, opts = {}) {
   if (phase === 6 || isLocked(user) || user.tester) {
     base.feedback = (db.feedback || []).filter((f) => (f.phase || 6) === phase).map((f) => ({ id: f.id, text: f.text, createdAt: f.createdAt, mine: f.userId === uid }));
   }
+  if (phase >= 5) base.survey = (db.survey || {})[uid] || null; // oma kyselyvastaus
 
   base.used = {
     catVotes: myCatVotes.size,
@@ -777,6 +779,7 @@ function adminView() {
     locked: Object.values(db.users).filter((u) => !u.root && !u.tester && isLocked(u)).length,
     winners: winnersFor(advancedCats().map((c) => c.id)),
     // Palauteloki: vain adminit näkevät kirjoittajan
+    survey: Object.entries(db.survey || {}).map(([id, a]) => ({ name: userName(id) || 'Poistettu osallistuja', ...a })).sort((x, y) => x.at.localeCompare(y.at)),
     feedbackLog: (db.feedback || []).map((f) => ({ id: f.id, phase: f.phase || 6, name: userName(f.userId) || 'Poistettu osallistuja', text: f.text, createdAt: f.createdAt })),
   };
 }
@@ -1041,6 +1044,15 @@ route('POST', '/api/final', ({ user, body }) => {
   requirePhase(5);
   requireVoter(user);
   requireUnlocked(user);
+  // Valinnan poisto: { categoryId, nomineeId: null }
+  if (body.nomineeId == null && body.categoryId) {
+    const mine = db.finalVotes[user.id] || {};
+    delete mine[body.categoryId];
+    if ((db.finalVoteAt || {})[user.id]) delete db.finalVoteAt[user.id][body.categoryId];
+    if (!Object.keys(mine).length) { delete db.finalVotes[user.id]; if (db.finalVoteAt) delete db.finalVoteAt[user.id]; }
+    writeDb();
+    return stateFor(user);
+  }
   const nom = db.nominees.find((n) => n.id === body.nomineeId && n.finalist) || fail(404, 'Finalistia ei löydy.');
   db.finalVotes[user.id] = { ...(db.finalVotes[user.id] || {}), [nom.categoryId]: nom.id };
   db.finalVoteAt = db.finalVoteAt || {};
@@ -1106,6 +1118,25 @@ route('DELETE', '/api/feedback/:id', ({ user, params }) => {
   writeDb();
   return stateFor(user);
 }, { admin: true });
+
+// Finaalin jälkeinen palautekysely (lukituksen jälkeen vaiheessa 5 ja suljetussa vaiheessa). Yksi vastaus per
+// osallistuja; uusi lähetys korvaa edellisen. Vastaukset näkyvät vain adminille (kirjoittajan nimellä).
+const SURVEY_BUDGET = { yes: 'Kyllä', no: 'Ei', maybe: 'En osaa sanoa' };
+route('POST', '/api/survey', ({ user, body }) => {
+  requireVoter(user);
+  const phase = db.settings.phase;
+  if (phase < 5 || (phase === 5 && !isLocked(user))) fail(409, 'Kyselyyn voi vastata, kun olet lukinnut finaaliäänesi.');
+  const txt = (k) => String(body[k] ?? '').replace(/\r\n?/g, '\n').trim().slice(0, 2000);
+  const ans = { ideas: txt('ideas'), worked: txt('worked'), budget: SURVEY_BUDGET[body.budget] ? body.budget : '', free: txt('free') };
+  if (!ans.ideas && !ans.worked && !ans.budget && !ans.free) fail(400, 'Vastaa ainakin yhteen kysymykseen.');
+  db.survey = db.survey || {};
+  const first = !db.survey[user.id];
+  db.survey[user.id] = { ...ans, at: now() };
+  writeDb();
+  notify('feedback', `📝 **Palautekysely** ${first ? '' : '(päivitetty) '}· ${user.name}` +
+    [['Kehitysideat', ans.ideas], ['Mikä toimi', ans.worked], ['Budjetin nosto', SURVEY_BUDGET[ans.budget] || ''], ['Vapaa sana', ans.free]].filter(([, v]) => v).map(([k, v]) => `\n**${k}:**\n${quote(v)}`).join(''));
+  return { ...stateFor(user), notice: first ? 'Kiitos palautteesta!' : 'Vastauksesi päivitettiin.' };
+});
 
 // ---------- Profiilikuvaehdotukset ----------
 // Kuka tahansa kirjautunut voi ehdottaa kuvaa kenen tahansa ehdokaskorttiin; adminit näkevät kaikki ehdotukset
@@ -1197,7 +1228,7 @@ route('POST', '/api/admin/reset', ({ user, body }) => {
   fs.copyFileSync(DB_FILE, path.join(DATA_DIR, backup));
   db.categories = db.categories.filter((c) => c.fixed).map((c) => ({ ...c, advanced: true }));
   db.catVotes = []; db.nominees = []; db.nomRanks = {}; db.nomRankAt = {};
-  db.finalVotes = {}; db.finalVoteAt = {}; db.feedback = [];
+  db.finalVotes = {}; db.finalVoteAt = {}; db.feedback = []; db.survey = {};
   db.settings.phase = 1; db.settings.deadline = ''; db.settings.nextStart = ''; db.settings.phaseEnds = {};
   for (const u of Object.values(db.users)) { u.locked = {}; u.unlockRequest = {}; }
   if (body.users) for (const u of Object.values(db.users)) if (!u.root) delete db.users[u.id];
@@ -1413,6 +1444,7 @@ route('GET', '/api/admin/users/:id/stats', ({ params }) => {
     ranks: Object.keys(db.nomRanks[u.id] || {}).filter((cid) => cat(cid)).flatMap((cid) => myRanking(u.id, cid).map((nid, i) => (nid ? { category: catName(cid), place: i + 1, name: nomName(nom(nid)), reason: nom(nid).reason, at: ((db.nomRankAt || {})[u.id] || {})[cid] || null } : null)).filter(Boolean)),
     finals: Object.entries(fin).filter(([, nid]) => nom(nid)).map(([cid, nid]) => ({ category: catName(cid), name: nomName(nom(nid)), reason: nom(nid).reason, at: finAt[cid] || null })),
     feedback: (db.feedback || []).filter((f) => f.userId === u.id).map((f) => ({ text: f.text, at: f.createdAt, phase: f.phase || 6 })),
+    survey: (db.survey || {})[u.id] || null,
   };
 }, { admin: true });
 
@@ -1431,6 +1463,7 @@ route('DELETE', '/api/admin/users/:id', ({ user, params }) => {
   if (db.nomRankAt) delete db.nomRankAt[u.id];
   delete db.finalVotes[u.id];
   if (db.finalVoteAt) delete db.finalVoteAt[u.id];
+  if (db.survey) delete db.survey[u.id];
   writeDb();
   return stateFor(user);
 }, { admin: true });

@@ -1029,7 +1029,8 @@ function simulate(act, d = {}) {
       s.myRanks[n.categoryId] = applyRank(myRanking(n.categoryId), n.id, d.place);
       break;
     }
-    case 'final': { const n = s.nominees.find((x) => x.id === d.id); if (!n) return false; s.nominees.forEach((x) => { if (x.categoryId === n.categoryId) x.myFinal = x.id === n.id; }); break; }
+    case 'final': { const n = s.nominees.find((x) => x.id === d.id); if (!n) return false; s.nominees.forEach((x) => { if (x.categoryId === n.categoryId) x.myFinal = !d.remove && x.id === n.id; }); break; }
+    case 'survey': s.survey = { ...d.body, at: new Date().toISOString() }; break;
     case 'lock': { const r = simLockReady(); if (!r.ok) return fail(r.reason); s.me.locked = true; break; }
     case 'unlock': s.me.locked = false; break;
     case 'add-cat': {
@@ -1213,7 +1214,55 @@ function waitingView() {
     </div>
   </section>
   ${waitPreviewView()}
-  ${feedbackView(true)}`;
+  ${last ? surveyView() : feedbackView(true)}`;
+}
+
+// Finaalin lukituksen jälkeinen palautekysely. Vastaukset näkyvät vain järjestäjille; uusi lähetys korvaa edellisen.
+const SURVEY_Q = [
+  ['ideas', 'Kehitysideat', 'Mitä tekisit ensi vuonna toisin? Mitä puuttui?'],
+  ['worked', 'Mikä toimi?', 'Mistä tykkäsit äänestyksessä tai Gaalassa?'],
+];
+const SURVEY_BUDGET = [['yes', 'Kyllä'], ['no', 'Ei'], ['maybe', 'En osaa sanoa']];
+function surveyView() {
+  const a = state.survey || {};
+  const area = (k, label, ph) => `<div class="field"><label for="sv-${k}">${label}</label><textarea class="input" id="sv-${k}" data-keep rows="3" maxlength="2000" placeholder="${esc(ph)}">${esc(a[k] || '')}</textarea></div>`;
+  return `
+  <section class="section feedback">
+    <form class="panel feedback-form" id="survey-form">
+      <p class="eyebrow">Palautekysely</p>
+      <h2 class="h2">Miten Gaala onnistui?</h2>
+      <p class="small muted" style="margin:0">Vastaukset näkevät vain järjestäjät. Kaikki kohdat ovat vapaaehtoisia${a.at ? ', ja voit muokata vastaustasi ja lähettää sen uudelleen' : ''}.</p>
+      ${SURVEY_Q.map(([k, l, ph]) => area(k, l, ph)).join('')}
+      <fieldset class="field" style="border:0;padding:0;margin:0"><legend>Kannatatko Gaalan budjetin nostamista?</legend>
+        <div class="row" style="gap:16px;flex-wrap:wrap">${SURVEY_BUDGET.map(([v, l]) => `<label class="check"><input type="radio" name="sv-budget" value="${v}" ${a.budget === v ? 'checked' : ''}> ${l}</label>`).join('')}</div>
+      </fieldset>
+      ${area('free', 'Vapaa sana', 'Mitä tahansa muuta…')}
+      <div class="row" style="gap:12px;align-items:center"><button class="btn btn--primary btn--sm" type="submit">${a.at ? 'Päivitä vastaus' : 'Lähetä vastaus'}</button>${a.at ? `<span class="small muted">✓ Vastattu ${fmtTime(a.at)}</span>` : ''}</div>
+    </form>
+  </section>`;
+}
+
+function surveyLogView() {
+  const list = state.admin.survey || [];
+  if (!list.length) return '';
+  const tally = SURVEY_BUDGET.map(([v, l]) => `${l}: <b>${list.filter((x) => x.budget === v).length}</b>`).join(' · ');
+  const cell = (t) => (t ? esc(t).replace(/\n/g, '<br>') : '<span class="muted">–</span>');
+  return `
+  <div style="display:grid;gap:12px">
+    <p class="eyebrow">Palautekysely · ${list.length} vastausta</p>
+    <p class="small" style="margin:0">Budjetin nosto – ${tally}</p>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Vastaaja</th><th>Kehitysideat</th><th>Mikä toimi</th><th>Budjetti</th><th>Vapaa sana</th></tr></thead>
+      <tbody>${list.map((x) => `
+        <tr>
+          <td><b style="font-weight:500">${esc(x.name)}</b><div class="small muted">${fmtTime(x.at)}</div></td>
+          <td class="fb-text">${cell(x.ideas)}</td>
+          <td class="fb-text">${cell(x.worked)}</td>
+          <td>${esc((SURVEY_BUDGET.find(([v]) => v === x.budget) || [, '–'])[1])}</td>
+          <td class="fb-text">${cell(x.free)}</td>
+        </tr>`).join('')}</tbody>
+    </table></div>
+  </div>`;
 }
 
 // Vaihe 1: kategorioiden ehdottaminen (ei äänestystä)
@@ -1450,6 +1499,7 @@ function phaseFinal() {
           ${viewable(n).length ? `<span class="final-photo final-vid">${nomMedia(n)}</span>` : nomMedia(n, 'final-photo')}
           <span class="final-body"><b>${esc(n.name)}</b>${n.reason ? `<span>${esc(n.reason)}</span>` : ''}</span>
           <span class="final-pick">${n.myFinal ? '✓ Sinun valintasi' : 'Valitse'}</span>
+          ${n.myFinal ? '<span class="final-unpick small muted">Poista valinta painamalla uudelleen</span>' : ''}
         </label>`).join('')}
       </div>
     </section>`;
@@ -1557,6 +1607,7 @@ function adminView() {
     </div>` : ''}
 
     ${s.phase === 6 ? resultsView() : ''}
+    ${surveyLogView()}
     ${s.phase === 6 || (a.feedbackLog || []).length ? feedbackLogView() : ''}
 
     <div class="panel danger-panel">
@@ -1682,6 +1733,7 @@ function statsView() {
     ['Vaihe 4 · Ehdokasäänestys (top 3)', [...st.ranks].sort((a, b) => byTime(a, b) || a.place - b.place).map((v) => [v.at, `${v.place}. sija: ${v.name} – ${v.reason}`, v.category])],
     ['Vaihe 5 · Finaaliäänet', [...st.finals].sort(byTime).map((v) => [v.at, `${v.name} – ${v.reason}`, v.category])],
     ['Lukitukset', [...st.locks].sort(byTime).map((l) => [l.at, `Lukko sisään: vaihe ${l.phase}`, l.phaseName])],
+    ['Palautekysely', st.survey ? [[st.survey.at, [['Kehitysideat', st.survey.ideas], ['Mikä toimi', st.survey.worked], ['Budjetin nosto', (SURVEY_BUDGET.find(([v]) => v === st.survey.budget) || [, ''])[1]], ['Vapaa sana', st.survey.free]].filter(([, t]) => t).map(([k, t]) => `${k}: ${t}`).join(' · '), '']] : []],
     ['Palaute', [...st.feedback].sort(byTime).map((f) => [f.at, f.text, (FEEDBACK_GROUPS[f.phase || 6] || '').split(' · ')[0] + ((f.phase || 6) < 6 ? ` (vaihe ${f.phase})` : '')])],
   ];
   const count = (k) => st[k].length;
@@ -2311,6 +2363,15 @@ document.addEventListener('click', async (e) => {
   if (!t) return;
   const id = t.dataset.id;
   switch (t.dataset.act) {
+    case 'final': {
+      // Jo valitun kortin painaminen uudelleen poistaa valinnan (radio ei muuten sallisi sitä)
+      const n = state.nominees.find((x) => x.id === t.value);
+      if (!n || !n.myFinal) break;
+      e.preventDefault();
+      if (isTest()) { simulate('final', { id: n.id, remove: true, msg: 'Valinta poistettu.' }); break; }
+      await api('POST', '/api/final', { categoryId: n.categoryId, nomineeId: null }).then(() => toast('Valinta poistettu.')).catch(() => {});
+      break;
+    }
     case 'logout': await api('POST', '/api/logout', {}); state = { ...state, me: null }; render(); break;
     case 'vote-cat': if (isTest()) { simulate('vote-cat', { id }); break; } await api('POST', `/api/categories/${id}/vote`, {}).catch(() => {}); break;
     case 'rank': {
@@ -3076,6 +3137,11 @@ document.addEventListener('submit', async (e) => {
       });
       hofDraft = null; hofYearSel = Number(d.year); syncHofUrl(false); render(); // tallennettu vuosi näkyviin
       document.querySelector('.hof-tabs, .hof-year')?.scrollIntoView({ block: 'start' });
+    } else if (f.id === 'survey-form') {
+      const body = { ideas: v('sv-ideas'), worked: v('sv-worked'), budget: f.querySelector('[name="sv-budget"]:checked')?.value || '', free: v('sv-free') };
+      if (!body.ideas && !body.worked && !body.budget && !body.free) { toast('Vastaa ainakin yhteen kysymykseen.'); return; }
+      if (isTest()) { simulate('survey', { body, msg: 'Kiitos palautteesta!' }); return; }
+      await api('POST', '/api/survey', body);
     } else if (f.id === 'feedback-form') {
       const text = v('fb-text');
       if (!text) return;
