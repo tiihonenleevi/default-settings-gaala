@@ -189,7 +189,7 @@ function mainView() {
       ${stepper()}
       ${isWaiting() ? '' : phaseHero()}
     </section>
-    ${s.me.root ? `<div class="panel"><p class="eyebrow">Ylläpitotunnus</p><p style="margin:0">Tällä tunnuksella hallinnoidaan, mutta ei äänestetä. Lisää itsesi osallistujaksi alta, anna itsellesi admin-oikeus ja kirjaudu omalla koodillasi.</p></div>` : phaseBody()}
+    ${s.me.root ? `<div class="panel"><p class="eyebrow">Ylläpitotunnus</p><p style="margin:0">Tällä tunnuksella hallinnoidaan, mutta ei äänestetä. Lisää itsesi osallistujaksi alta, anna itsellesi admin-oikeus ja kirjaudu omalla koodillasi.</p></div>` : tieBreakerView() + phaseBody()}
     ${s.me.admin ? (s.me.tester && s.phase !== s.realPhase ? `<div class="panel" style="margin-top:48px"><p class="eyebrow">Hallinta</p><p class="small muted" style="margin:0">Hallinta on piilotettu, kun esikatselet muuta kuin oikeaa vaihetta (${s.realPhase}). Palaa oikeaan vaiheeseen testipalkista.</p></div>` : adminView()) : ''}
     ${footer()}
   </main>`}
@@ -1031,6 +1031,7 @@ function simulate(act, d = {}) {
     }
     case 'final': { const n = s.nominees.find((x) => x.id === d.id); if (!n) return false; s.nominees.forEach((x) => { if (x.categoryId === n.categoryId) x.myFinal = !d.remove && x.id === n.id; }); break; }
     case 'survey': s.survey = { ...d.body, at: new Date().toISOString() }; break;
+    case 'tb-rank': if (!s.tiebreaker) return false; s.tiebreaker.myRanking = applyRank(s.tiebreaker.myRanking, d.id, d.place); break;
     case 'lock': { const r = simLockReady(); if (!r.ok) return fail(r.reason); s.me.locked = true; break; }
     case 'unlock': s.me.locked = false; break;
     case 'add-cat': {
@@ -1480,6 +1481,92 @@ function phaseRanking() {
   }).join('');
 }
 
+// ---------- TieBreaker ----------
+// Erillinen top 3 -äänestys yhden finaalikategorian finalisteista. Näkyy kaikille vaiheesta ja lukituksesta
+// riippumatta, kun admin on avannut sen. Sijat 1.–3. (3, 2 ja 1 pistettä) kuten ehdokasäänestyksessä; lukitusta ei
+// ole, vaan sijoja voi muuttaa, kunnes admin sulkee äänestyksen.
+function tieBreakerView() {
+  const tb = state.tiebreaker;
+  if (!tb) return '';
+  const pts = (state.limits && state.limits.rankPoints) || [3, 2, 1];
+  const noms = tb.nomineeIds.map((id) => state.nominees.find((n) => n.id === id)).filter(Boolean);
+  if (!noms.length) return '';
+  const ranking = tb.myRanking || [];
+  const byId = Object.fromEntries(noms.map((n) => [n.id, n]));
+  const have = ranking.filter(Boolean).length;
+  return `
+  <section class="section tiebreaker" id="tiebreaker" aria-labelledby="tb-h">
+    <header class="hero-head screen-center">
+      <p class="eyebrow">TieBreaker · ${esc(tb.categoryName)}</p>
+      <h2 class="h2" id="tb-h">Kuka ansaitsee kunnian?</h2>
+      <p class="lead" style="margin:0">Kategorian ${esc(tb.categoryName)} ratkaisu tarvitsee vielä teidän apuanne. Aseta finalistit sijoille 1.–3.: 1. sija saa ${pts[0]} pistettä, 2. sija ${pts[1]} ja 3. sija ${pts[2]}. Valintojasi voi muuttaa, kunnes hallinto sulkee äänestyksen.</p>
+      <span class="meter small">${pips(have, ranking.length)} ${have === ranking.length ? 'Sijoituksesi on valmis' : `Sijat ${have} / ${ranking.length}`}</span>
+    </header>
+    <ol class="rank-summary" aria-label="Sinun TieBreaker-sijoituksesi">
+      ${ranking.map((id, i) => `<li class="${id ? 'is-set' : ''}"><span class="rank-medal r${i + 1}">${i + 1}.</span><span class="rank-name">${id && byId[id] ? esc(byId[id].name) : '<span class="muted">valitse alta</span>'}</span><span class="rank-pts">${pts[i]} p</span></li>`).join('')}
+    </ol>
+    <div class="nom-grid">
+      ${noms.map((n) => {
+        const place = ranking.indexOf(n.id) + 1;
+        return `
+      <article class="nom-card ${place ? `is-voted rank-${place}` : ''} ${hasVideo(n) ? 'vid-hover' : ''}">
+        <div class="nom-media">${nomMedia(n)}${place ? `<span class="rank-badge r${place}" aria-hidden="true">${place}.</span>` : ''}</div>
+        <div class="nom-body"><h3 class="h3">${esc(n.name)}</h3><p>${esc(n.reason)}</p></div>
+        <div class="rank-btns" role="group" aria-label="TieBreaker-sija: ${esc(n.name)}">
+          ${ranking.map((_, i) => `<button type="button" class="rank-btn r${i + 1} ${place === i + 1 ? 'is-on' : ''}" data-act="tb-rank" data-id="${n.id}" data-place="${i + 1}" aria-pressed="${place === i + 1}" title="${place === i + 1 ? 'Poista sijalta' : PLACE_LABEL[i + 1] + ' (' + pts[i] + ' p)'}">${i + 1}.</button>`).join('')}
+        </div>
+      </article>`;
+      }).join('')}
+    </div>
+  </section>`;
+}
+
+// Hallinta: kategorian ja ehdokkaiden valinta, avaus/sulku ja tulokset pisteineen
+let tbCat = null; // hallinnassa valittu kategoria ennen avaamista
+function tieBreakerAdminView(cats) {
+  const a = state.admin; const tb = a.tiebreaker;
+  const withFinalists = cats.filter((c) => a.nominees.filter((n) => n.categoryId === c.id && n.finalist).length >= 2);
+  const selCat = (tb && tb.open ? tb.categoryId : tbCat || (tb && tb.categoryId)) || (withFinalists[0] || {}).id;
+  const fins = a.nominees.filter((n) => n.categoryId === selCat && n.finalist);
+  const chosen = new Set(tb && tb.categoryId === selCat ? tb.nomineeIds : fins.map((n) => n.id));
+  const status = tb ? (tb.open ? `auki · ${tb.voters} äänestänyt` : `suljettu · ${tb.voters} äänestänyt`) : 'ei käynnissä';
+  const results = tb ? `
+    <div class="table-wrap"><table>
+      <thead><tr><th colspan="3">${esc(tb.categoryName)} · ${tb.voters} äänestänyt${tb.open ? ' · auki' : ''}</th></tr></thead>
+      <tbody>${tb.results.map((r, i) => {
+        const max = Math.max(1, ...tb.results.map((x) => x.points));
+        return `<tr>
+          <td><b style="font-weight:500">${i + 1}. ${esc(r.name)}</b><div class="small muted">${esc(r.reason || '')}</div></td>
+          <td style="width:40%"><div class="bar"><i style="width:${(r.points / max) * 100}%"></i></div>${r.points ? `<div class="small muted rank-split">1.×${r.places[0]} · 2.×${r.places[1]} · 3.×${r.places[2]}</div>` : ''}${r.voters.length ? `<div class="voters">${[1, 2, 3].map((pl) => { const v = r.voters.filter((x) => x.place === pl).map((x) => x.name); return v.length ? `${pl}.: ${esc(v.join(', '))}` : ''; }).filter(Boolean).join(' · ')}</div>` : ''}</td>
+          <td class="num" style="color:var(--gold-text)">${r.points} p</td>
+        </tr>`;
+      }).join('')}</tbody>
+    </table></div>
+    <p class="small muted" style="margin:0">Järjestys pisteiden mukaan; tasapisteissä ratkaisee enemmän 1. sijoja, sitten 2. sijoja. ${tb.results.length > 1 && tb.results[0].points === tb.results[1].points && tb.results[0].places[0] === tb.results[1].places[0] && tb.results[0].places[1] === tb.results[1].places[1] ? '<b>Kärjessä on edelleen täysi tasapeli.</b>' : ''}</p>` : '';
+  return `
+  <div class="tb-admin" style="display:grid;gap:12px">
+    <p class="eyebrow">TieBreaker · ${status}</p>
+    <p class="small muted" style="margin:0">Erillinen top 3 -äänestys yhden finaalikategorian finalisteista, esim. tasapelin ratkaisemiseen. Avattuna se näkyy kaikille osallistujille sivun yläosassa (myös lukinneille). Sijat 1.–3. = 3, 2 ja 1 pistettä. Tulokset näkyvät vain täällä.</p>
+    ${tb && tb.open ? `
+      <div class="row" style="gap:8px;justify-content:flex-start;flex-wrap:wrap">
+        <button class="btn btn--primary btn--sm" data-act="tb-close">Sulje TieBreaker</button>
+      </div>` : withFinalists.length ? `
+      <form id="tb-form" class="tb-form">
+        <div class="field"><label for="tb-cat">Kategoria</label>
+          <select class="input" id="tb-cat" data-act="tb-cat">${withFinalists.map((c) => `<option value="${c.id}" ${c.id === selCat ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></div>
+        <fieldset class="bskip"><legend class="small">Mukana olevat finalistit</legend>
+          <div class="bskip-list">${fins.map((n) => `<label class="check small"><input type="checkbox" data-tb-nom="${n.id}" ${chosen.has(n.id) ? 'checked' : ''}> ${esc(n.name)}${n.reason ? ` <span class="muted">· ${esc(n.reason)}</span>` : ''}</label>`).join('')}</div>
+          <p class="small muted" style="margin:0">Jätä mukaan esim. vain tasapelissä olevat. Vähintään kaksi.</p>
+        </fieldset>
+        <div class="row" style="gap:8px;justify-content:flex-start;flex-wrap:wrap">
+          <button class="btn btn--primary btn--sm" type="submit">${tb && tb.categoryId === selCat ? 'Avaa uudelleen' : 'Avaa TieBreaker'}</button>
+          ${tb ? '<button type="button" class="btn btn--ghost" data-act="tb-clear">Poista tulos</button>' : ''}
+        </div>
+      </form>` : '<p class="small muted" style="margin:0">Valitse ensin finalistit (vähintään kaksi samaan kategoriaan).</p>'}
+    ${results}
+  </div>`;
+}
+
 // Hallinta: finaaliäänestys omana osionaan (vain finalistit). Äänet ja äänestäjät piilossa, kunnes spoileri avataan;
 // äänestäjän vieressä on nappi, jolla admin voi poistaa yksittäisen finaaliäänen.
 function finalVotesAdminView(cats) {
@@ -1609,6 +1696,7 @@ function adminView() {
     </div>
 
     ${s.phase >= 5 ? finalVotesAdminView(advanced) : ''}
+    ${s.phase >= 5 ? tieBreakerAdminView(advanced) : ''}
 
     ${s.phase >= 3 ? `
     <div style="display:grid;gap:12px">
@@ -2407,6 +2495,17 @@ document.addEventListener('click', async (e) => {
       break;
     case 'logout': await api('POST', '/api/logout', {}); state = { ...state, me: null }; render(); break;
     case 'vote-cat': if (isTest()) { simulate('vote-cat', { id }); break; } await api('POST', `/api/categories/${id}/vote`, {}).catch(() => {}); break;
+    case 'tb-rank': {
+      const place = t.getAttribute('aria-pressed') === 'true' ? 0 : Number(t.dataset.place);
+      if (isTest()) { simulate('tb-rank', { id, place }); break; }
+      await api('POST', '/api/tiebreaker', { nomineeId: id, place }).catch(() => {}); break;
+    }
+    case 'tb-close':
+      if (confirm('Suljetaanko TieBreaker? Osallistujat eivät voi enää muuttaa sijoituksiaan. Tulos jää hallintaan.')) await api('POST', '/api/admin/tiebreaker', { action: 'close' }).catch(() => {});
+      break;
+    case 'tb-clear':
+      if (confirm('Poistetaanko TieBreakerin tulos ja äänet pysyvästi?')) await api('POST', '/api/admin/tiebreaker', { action: 'clear' }).catch(() => {});
+      break;
     case 'rank': {
       // Painettu sija uudelleen = poista sijalta
       const place = t.getAttribute('aria-pressed') === 'true' ? 0 : Number(t.dataset.place);
@@ -2726,6 +2825,7 @@ document.addEventListener('change', async (e) => {
   const t = e.target;
   if (t.dataset.hof && hofDraft) { hofInput(t, true); return; }
   switch (t.dataset.act) {
+    case 'tb-cat': tbCat = t.value; render(); break;
     case 'final':
       if (isTest()) { simulate('final', { id: t.value, msg: 'Ääni tallennettu.' }); break; }
       await api('POST', '/api/final', { nomineeId: t.value }).then(() => toast('Ääni tallennettu.')).catch(() => {}); break;
@@ -3183,6 +3283,12 @@ document.addEventListener('submit', async (e) => {
       clear('fb-text');
     } else if (f.classList.contains('vid-title-form')) {
       await api('POST', `/api/admin/videos/${f.dataset.id}`, { title: v(`vt-${f.dataset.id}`) });
+    } else if (f.id === 'tb-form') {
+      const nomineeIds = [...f.querySelectorAll('[data-tb-nom]:checked')].map((x) => x.dataset.tbNom);
+      if (nomineeIds.length < 2) { toast('Valitse vähintään kaksi finalistia.', true); return; }
+      if (!confirm('Avataanko TieBreaker? Se näkyy heti kaikille osallistujille.')) return;
+      await api('POST', '/api/admin/tiebreaker', { action: 'open', categoryId: v('tb-cat'), nomineeIds });
+      tbCat = null;
     } else if (f.id === 'award-base-form') {
       await api('POST', '/api/admin/settings', { awardBaseUrl: v('aw-base') });
     } else if (f.id === 'bulletin-form') {

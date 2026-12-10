@@ -58,6 +58,9 @@ function emptyDb() {
     nomRankAt: {}, // milloin kategorian sijoitusta viimeksi muutettiin: { userId: { categoryId: aikaleima } }
     finalVotes: {},
     finalVoteAt: {}, // milloin finaaliääni annettiin: { userId: { categoryId: aikaleima } }
+    // TieBreaker: erillinen top 3 -äänestys yhden finaalikategorian finalisteista (esim. tasapelin ratkaisuun).
+    // { open, categoryId, nomineeIds, openedAt, closedAt, votes: { userId: [1., 2., 3.] }, at: { userId: aikaleima } }
+    tiebreaker: null,
     survey: {}, // finaalin jälkeinen palautekysely: { userId: { ideas, worked, budget: 'yes'|'no'|'maybe'|'', free, at } }
     feedback: [], // palautteet: { id, userId, phase, text, createdAt }; phase 1–5 = odotustila lukituksen jälkeen, 6 = suljettu
     // Profiilikuvien versiot: kaikki ehdotetut, adminin lisäämät ja aiemmat kuvat säilyvät, ja admin voi vaihtaa niiden välillä.
@@ -708,6 +711,12 @@ function stateFor(user, opts = {}) {
     base.feedback = (db.feedback || []).filter((f) => (f.phase || 6) === phase).map((f) => ({ id: f.id, text: f.text, createdAt: f.createdAt, mine: f.userId === uid }));
   }
   if (phase >= 5) base.survey = (db.survey || {})[uid] || null; // oma kyselyvastaus
+  // TieBreaker näkyy kaikille, kun se on auki (lukitus ei vaikuta siihen)
+  const tb = tbActive();
+  base.tiebreaker = tb && tb.open ? {
+    categoryId: tb.categoryId, categoryName: (db.categories.find((c) => c.id === tb.categoryId) || {}).name || '',
+    nomineeIds: tb.nomineeIds, slots: tbSlots(tb), myRanking: tbRanking(tb, uid), voters: Object.keys(tb.votes || {}).filter((id) => db.users[id]).length,
+  } : null;
 
   base.used = {
     catVotes: myCatVotes.size,
@@ -779,6 +788,7 @@ function adminView() {
     locked: Object.values(db.users).filter((u) => !u.root && !u.tester && isLocked(u)).length,
     winners: winnersFor(advancedCats().map((c) => c.id)),
     // Palauteloki: vain adminit näkevät kirjoittajan
+    tiebreaker: tbAdmin(),
     survey: Object.entries(db.survey || {}).map(([id, a]) => ({ name: userName(id) || 'Poistettu osallistuja', ...a })).sort((x, y) => x.at.localeCompare(y.at)),
     feedbackLog: (db.feedback || []).map((f) => ({ id: f.id, phase: f.phase || 6, name: userName(f.userId) || 'Poistettu osallistuja', text: f.text, createdAt: f.createdAt })),
   };
@@ -1039,6 +1049,96 @@ route('POST', '/api/ranks', ({ user, body }) => {
   return stateFor(user);
 });
 
+// ---------- TieBreaker ----------
+// Admin valitsee finaalikategorian (ja halutessaan vain osan sen finalisteista, esim. tasapelissä olevat) ja avaa
+// äänestyksen. Kaikki ehtivät asettavat ehdokkaat sijoille 1.–3. (3, 2 ja 1 pistettä), aivan kuten ehdokasäänestyksessä.
+// Lukitusta ei ole: sijoja voi muuttaa, kunnes admin sulkee äänestyksen. Tulokset näkyvät vain hallinnassa.
+// Tulos jää talteen suljettuna, kunnes admin poistaa sen tai avaa uuden.
+function tbActive() {
+  const tb = db.tiebreaker;
+  if (!tb) return null;
+  // Poistetut tai finalistilistalta pudonneet ehdokkaat eivät ole mukana
+  tb.nomineeIds = (tb.nomineeIds || []).filter((id) => db.nominees.some((n) => n.id === id));
+  return tb;
+}
+const tbSlots = (tb) => Math.min(RANK_SLOTS, tb.nomineeIds.length);
+function tbRanking(tb, uid) {
+  const slots = tbSlots(tb);
+  const arr = ((tb.votes || {})[uid] || []).slice(0, slots).map((id) => (tb.nomineeIds.includes(id) ? id : null));
+  while (arr.length < slots) arr.push(null);
+  return arr;
+}
+function tbAdmin() {
+  const tb = tbActive();
+  if (!tb) return null;
+  const m = Object.fromEntries(tb.nomineeIds.map((id) => [id, { points: 0, places: [0, 0, 0], voters: [] }]));
+  for (const uid of Object.keys(tb.votes || {})) {
+    if (!db.users[uid]) continue;
+    tbRanking(tb, uid).forEach((nid, i) => { if (!nid) return; m[nid].points += RANK_POINTS[i]; m[nid].places[i] += 1; m[nid].voters.push({ name: userName(uid), place: i + 1 }); });
+  }
+  const results = tb.nomineeIds.map((id) => { const n = db.nominees.find((x) => x.id === id); return { id, name: nomName(n), reason: n.reason, ...m[id] }; })
+    .sort((a, b) => b.points - a.points || b.places[0] - a.places[0] || b.places[1] - a.places[1] || a.name.localeCompare(b.name, 'fi'));
+  results.forEach((r) => r.voters.sort((a, b) => a.place - b.place || a.name.localeCompare(b.name, 'fi')));
+  return {
+    open: !!tb.open, categoryId: tb.categoryId, categoryName: (db.categories.find((c) => c.id === tb.categoryId) || {}).name || '',
+    nomineeIds: tb.nomineeIds, openedAt: tb.openedAt || null, closedAt: tb.closedAt || null,
+    voters: Object.keys(tb.votes || {}).filter((id) => db.users[id] && tbRanking(tb, id).some(Boolean)).length, results,
+  };
+}
+route('POST', '/api/admin/tiebreaker', ({ user, body }) => {
+  const action = body.action;
+  if (action === 'open') {
+    if (db.settings.phase < 5) fail(409, 'TieBreakerin voi avata, kun finalistit on valittu (vaihe 5 tai myöhemmin).');
+    const cat = advancedCats().find((c) => c.id === body.categoryId) || fail(404, 'Kategoriaa ei löydy.');
+    const finalists = db.nominees.filter((n) => n.categoryId === cat.id && n.finalist).map((n) => n.id);
+    const ids = Array.isArray(body.nomineeIds) && body.nomineeIds.length ? finalists.filter((id) => body.nomineeIds.includes(id)) : finalists;
+    if (ids.length < 2) fail(400, 'TieBreakeriin tarvitaan vähintään kaksi finalistia.');
+    const prev = db.tiebreaker;
+    const same = prev && prev.categoryId === cat.id && prev.nomineeIds.length === ids.length && ids.every((id) => prev.nomineeIds.includes(id));
+    // Sama kategoria ja samat ehdokkaat → avataan uudelleen ja annetut äänet säilyvät; muuten aloitetaan alusta
+    db.tiebreaker = same ? { ...prev, open: true, closedAt: null } : { open: true, categoryId: cat.id, nomineeIds: ids, openedAt: now(), closedAt: null, votes: {}, at: {} };
+    writeDb();
+    notify('phases', `⚖️ **TieBreaker avattu:** ${cat.name} (${ids.length} ehdokasta)`);
+    return { ...stateFor(user), notice: same ? 'TieBreaker avattu uudelleen. Aiemmat äänet säilyivät.' : 'TieBreaker avattu. Se näkyy nyt kaikille osallistujille.' };
+  }
+  const tb = tbActive() || fail(404, 'TieBreakeria ei ole.');
+  if (action === 'close') {
+    tb.open = false; tb.closedAt = now();
+    writeDb();
+    const r = tbAdmin().results;
+    notify('phases', `⚖️ **TieBreaker suljettu:** ${tbAdmin().categoryName}\n${r.map((x, i) => `${i + 1}. ${x.name} – ${x.points} p`).join('\n')}`);
+    return { ...stateFor(user), notice: 'TieBreaker suljettu. Tulos jää hallintaan.' };
+  }
+  if (action === 'clear') {
+    db.tiebreaker = null;
+    writeDb();
+    return { ...stateFor(user), notice: 'TieBreaker poistettu.' };
+  }
+  return fail(400, 'Tuntematon toiminto.');
+}, { admin: true });
+
+route('POST', '/api/tiebreaker', ({ user, body }) => {
+  requireVoter(user);
+  const tb = tbActive();
+  if (!tb || !tb.open) fail(409, 'TieBreaker ei ole auki.');
+  if (!tb.nomineeIds.includes(body.nomineeId)) fail(404, 'Ehdokasta ei löydy.');
+  const slots = tbSlots(tb);
+  const place = Math.round(Number(body.place));
+  if (!(place >= 0 && place <= slots)) fail(400, `Sijan pitää olla 1–${slots}.`);
+  const arr = tbRanking(tb, user.id);
+  const from = arr.indexOf(body.nomineeId);
+  if (from >= 0) arr[from] = null;
+  if (place > 0) {
+    const prev = arr[place - 1];
+    if (prev && from >= 0) arr[from] = prev; // vaihdetaan paikkoja
+    arr[place - 1] = body.nomineeId;
+  }
+  tb.votes = { ...(tb.votes || {}), [user.id]: arr };
+  tb.at = { ...(tb.at || {}), [user.id]: now() };
+  writeDb();
+  return stateFor(user);
+});
+
 // Vaihe 5: finaali
 route('POST', '/api/final', ({ user, body }) => {
   requirePhase(5);
@@ -1239,7 +1339,7 @@ route('POST', '/api/admin/reset', ({ user, body }) => {
   fs.copyFileSync(DB_FILE, path.join(DATA_DIR, backup));
   db.categories = db.categories.filter((c) => c.fixed).map((c) => ({ ...c, advanced: true }));
   db.catVotes = []; db.nominees = []; db.nomRanks = {}; db.nomRankAt = {};
-  db.finalVotes = {}; db.finalVoteAt = {}; db.feedback = []; db.survey = {};
+  db.finalVotes = {}; db.finalVoteAt = {}; db.feedback = []; db.survey = {}; db.tiebreaker = null;
   db.settings.phase = 1; db.settings.deadline = ''; db.settings.nextStart = ''; db.settings.phaseEnds = {};
   for (const u of Object.values(db.users)) { u.locked = {}; u.unlockRequest = {}; }
   if (body.users) for (const u of Object.values(db.users)) if (!u.root) delete db.users[u.id];
@@ -1475,6 +1575,7 @@ route('DELETE', '/api/admin/users/:id', ({ user, params }) => {
   delete db.finalVotes[u.id];
   if (db.finalVoteAt) delete db.finalVoteAt[u.id];
   if (db.survey) delete db.survey[u.id];
+  if (db.tiebreaker && db.tiebreaker.votes) { delete db.tiebreaker.votes[u.id]; if (db.tiebreaker.at) delete db.tiebreaker.at[u.id]; }
   writeDb();
   return stateFor(user);
 }, { admin: true });

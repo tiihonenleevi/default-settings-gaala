@@ -101,6 +101,14 @@ Jos webhookia ei ole asetettu, ilmoitukset ovat pois päältä. Discordin katko 
 ### Julkinen päivittäinen tiedote
 
 Toinen, erillinen webhook osallistujien kanavalle (hallinta → **Julkinen päivittäinen tiedote**). Vaiheissa 1–5 palvelin lähettää kerran päivässä valittuun aikaan (oletus 12:00) virallisen kaksikielisen tiedotteen: montako jäsentä on lyönyt vaiheen lukkoon ja paljonko aikaa vaiheen päättymiseen on (tänään / huomenna / N päivää, vaiheen päättymisajan mukaan). Kummankin kielen kappaleen perään listataan ne, jotka eivät ole vielä lukinneet (paitsi jos kukaan ei ole vielä lukinnut, jolloin listassa olisivat kaikki). Nimilistan saa pois asetuksesta "Listaa tiedotteessa lukitsemattomien nimet". Kohdassa "Ei mukana tiedotteessa" voi rajata pois esim. adminit, jotka ehdottavat mutta eivät äänestä: he eivät näy tiedotteen lukumäärissä eivätkä nimilistassa (adminien kanavan muistutuksiin rajaus ei vaikuta). Lopussa on allekirjoitus ja maininta automaattisesta viestistä. Pingattavan roolin (esim. @Gaala-jäsenet) voi asettaa roolin ID:llä; muuten ketään ei pingata. Hallinnassa tekstin voi esikatsella ja lähettää heti (**Lähetä nyt**).
+## TieBreaker
+
+Hallinnan **TieBreaker**-kortista (vaiheesta 5 eteenpäin) avataan erillinen top 3 -äänestys yhden finaalikategorian finalisteista, esim. tasapelin ratkaisemiseen. Admin valitsee kategorian ja halutessaan vain osan sen finalisteista (vähintään kaksi).
+
+- Avattuna TieBreaker näkyy kaikille osallistujille sivun yläosassa vaiheesta ja lukituksesta riippumatta. Jokainen ehtivä asettaa finalistit sijoille 1.–3. (3, 2 ja 1 pistettä) samaan tapaan kuin ehdokasäänestyksessä. Lukitusta ei ole: sijoja voi muuttaa, kunnes admin sulkee äänestyksen.
+- Tulokset (pisteet, sijajakauma ja kuka antoi minkäkin sijan) näkyvät vain hallinnassa. Järjestys pisteiden mukaan; tasapisteissä ratkaisee enemmän 1. sijoja, sitten 2. sijoja.
+- Suljettu tulos jää hallintaan. Saman kategorian ja samojen ehdokkaiden uudelleenavaus säilyttää annetut äänet; muutetuilla valinnoilla aloitetaan alusta. Avaamisesta ja sulkemisesta lähtee ilmoitus adminien Discord-kanavalle (vaiheilmoitukset).
+
 ## Ehdokkaiden videot
 
 Vaiheessa 3 jokaiseen ehdotukseen voi liittää useita kuvia ja videoita sekaisin (enintään 6) puhelimesta (iPhone, Android) tai tietokoneelta. Hallinnan kategoriataulukossa valitaan jokaiselle kategorialle **Ehdotuksen liite**: vapaaehtoinen, kuva tai video pakollinen (vähintään yksi liite), tai video pakollinen (vähintään yksi video, esim. Vuoden videoklippi).
