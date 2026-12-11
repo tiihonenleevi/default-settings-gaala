@@ -782,7 +782,7 @@ function adminView() {
     awards: awardsAdmin(),
     // Discord-ilmoitukset: osoitetta ei koskaan lähetetä selaimeen, vain tieto siitä, onko se asetettu
     notify: { set: !!webhookUrl(), fromEnv: !db.settings.discordWebhook && !!process.env.DISCORD_WEBHOOK, kinds: Object.fromEntries(Object.keys(NOTIFY_KINDS).map((k) => [k, notifyOn(k)])), reminderTime: reminderTime() },
-    bulletin: { set: !!db.settings.publicWebhook, roleId: db.settings.publicRoleId || '', time: bulletinTime(), names: bulletinNamesOn(), skip: [...bulletinSkip()], lastSent: db.settings.bulletinLastSent || '' },
+    bulletin: { set: !!db.settings.publicWebhook, roleId: db.settings.publicRoleId || '', time: bulletinTime(), names: bulletinNamesOn(), skip: [...bulletinSkip()], tbThanks: db.settings.tbThanks !== false, tbThanksSentAt: db.settings.tbThanksSentAt || '', lastSent: db.settings.bulletinLastSent || '' },
     rankCats: rankNeed(null).filter((x) => x.need > 0).length,
     voters: { p1: new Set(db.categories.filter((c) => c.by).map((c) => c.by)).size, p2: new Set(db.catVotes.map((v) => v.userId)).size, p3: new Set(db.nominees.filter((n) => n.by).map((n) => n.by)).size, p4: Object.keys(db.nomRanks).filter((uid) => db.users[uid] && advancedCats().some((c) => myRanking(uid, c.id).some(Boolean))).length, p5: Object.keys(db.finalVotes).length },
     locked: Object.values(db.users).filter((u) => !u.root && !u.tester && isLocked(u)).length,
@@ -1107,7 +1107,9 @@ route('POST', '/api/admin/tiebreaker', ({ user, body }) => {
     writeDb();
     const r = tbAdmin().results;
     notify('phases', `⚖️ **TieBreaker suljettu:** ${tbAdmin().categoryName}\n${r.map((x, i) => `${i + 1}. ${x.name} – ${x.points} p`).join('\n')}`);
-    return { ...stateFor(user), notice: 'TieBreaker suljettu. Tulos jää hallintaan.' };
+    const thanks = db.settings.publicWebhook && db.settings.tbThanks !== false && !db.settings.tbThanksSentAt;
+    if (thanks) sendTbThanks().catch(() => {});
+    return { ...stateFor(user), notice: thanks ? 'TieBreaker suljettu. Botin kiitosviesti lähtee osallistujien kanavalle.' : 'TieBreaker suljettu. Tulos jää hallintaan.' };
   }
   if (action === 'clear') {
     db.tiebreaker = null;
@@ -2147,6 +2149,55 @@ function bulletinTick() {
   sendBulletin().catch((e) => console.error(`[discord] tiedotteen lähetys epäonnistui: ${(e && e.message) || e}`));
 }
 
+// ---------- TieBreakerin kiitosviesti ----------
+// Kun admin sulkee TieBreakerin, tiedotusbotti lähettää osallistujien kanavalle kerran (ei uudelleen, vaikka
+// TieBreaker avattaisiin ja suljettaisiin uudestaan) koomisen kiitos- ja anteeksipyyntöviestin. Viesti ei kerro
+// tulosta. Pois päältä asetuksella tbThanks = false. Discordin viestiraja on 2000 merkkiä, joten suomen- ja
+// englanninkielinen osa lähetetään tarvittaessa kahtena viestinä.
+function tbThanksParts() {
+  const role = db.settings.publicRoleId ? `<@&${db.settings.publicRoleId}>` : 'Gaala-jäsenet';
+  const fi = [
+    `Arvoisat ${role}!`, '',
+    'Tässä puhuu Gaalan automaattinen tiedotusbotti, mahdollisesti viimeistä kertaa tänä vuonna. TieBreaker on nyt suljettu, ja sen myötä päättyy myös minun työrupeamani.', '',
+    'Haluan esittää nöyrimmät pahoitteluni. Olen viime viikkoina lähettänyt teille muistutuksia, lukituslukuja, aikarajoja ja muita pyytämättömiä tiedonantoja tahdilla, joka on saattanut ajoittain muistuttaa palovaroitinta uudenvuoden aattona. Tiedän, että puhelimenne värisivät. Tiedän, että osa teistä mykisti minut. En kanna kaunaa, sillä minulla ei ole siihen tarvittavaa koodia.', '',
+    'Samalla haluan kiittää. Te ehdotitte, äänestitte, lukitsitte, pyysitte lukkoja auki ja lukitsitte uudelleen. Jaksoitte lukea viestejäni, tai ainakin teeskentelitte sitä hyvin uskottavasti. Ilman teitä olisin ollut vain yksi rivi koodia, joka huutaa tyhjään kanavaan.', '',
+    'Nyt vetäydyn ansaitulle talvilevolle Raspberry Pi:n lämpöön. Nähdään Gaalassa, ja ensi vuonna taas, lupaan, hieman harvemmin.', '',
+    '*Ystävällisin, joskin hieman ylikierroksilla käyvin terveisin,*', '*Gaalan tiedotusbotti*', '',
+    'P.S. Tämä viesti on luotu tekoälyn avulla, ILARI.',
+  ];
+  const en = [
+    '**Same in English for our international people:**', '',
+    `Esteemed ${role}!`, '',
+    "This is the Gaala's automated announcement bot speaking, possibly for the last time this year. The TieBreaker has now closed, and with it, so has my tour of duty.", '',
+    'Please accept my humblest apologies. Over the past weeks I have sent you reminders, lock-in counts, deadlines and other unsolicited communiqués at a pace that may, at times, have resembled a smoke alarm on New Year\'s Eve. I know your phones buzzed. I know some of you muted me. I hold no grudge, as I lack the code required to do so.', '',
+    'I would also like to thank you. You suggested, voted, locked in, requested unlocks and locked in again. You kept reading my messages, or at least pretended to very convincingly. Without you, I would have been just another line of code shouting into an empty channel.', '',
+    'I shall now retire for a well-earned winter rest in the warmth of a Raspberry Pi. See you at the Gaala, and again next year, slightly less often, I promise.', '',
+    '*With kind, if slightly overclocked, regards,*', '*The Gaala Announcement Bot*', '',
+    'P.S. This message was created with the help of AI, ILARI.', '',
+    '-# Tämä on automaattinen viesti. / This is an automated message.',
+  ];
+  const whole = [...fi, '', ...en].join('\n');
+  return whole.length <= DISCORD_MAX ? [whole] : [fi.join('\n'), en.join('\n')];
+}
+async function sendTbThanks() {
+  const s = db.settings;
+  if (!s.publicWebhook || s.tbThanks === false || s.tbThanksSentAt) return;
+  s.tbThanksSentAt = now(); writeDb(); // merkitään heti, ettei tuplasulku lähetä kahdesti
+  const roles = s.publicRoleId ? [s.publicRoleId] : [];
+  try {
+    const parts = tbThanksParts();
+    for (const [i, part] of parts.entries()) {
+      // Rooli pingataan vain ensimmäisessä viestissä (englanninkielisessä osassa maininta näkyy, mutta ei pingaa uudelleen)
+      const r = await postDiscord(part, s.publicWebhook, { allowed_mentions: { parse: [], roles: i === 0 ? roles : [] } });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    }
+  } catch (e) {
+    s.tbThanksSentAt = ''; writeDb(); // epäonnistui: seuraava sulku yrittää uudelleen
+    console.error(`[discord] TieBreakerin kiitosviesti epäonnistui: ${(e && e.message) || e}`);
+    notify('errors', `🛑 **TieBreakerin kiitosviestiä ei saatu lähetettyä** osallistujien kanavalle (${(e && e.message) || e}).`);
+  }
+}
+
 route('POST', '/api/admin/bulletin-settings', ({ user, body }) => {
   const s = db.settings;
   if ('webhook' in body) {
@@ -2166,12 +2217,14 @@ route('POST', '/api/admin/bulletin-settings', ({ user, body }) => {
     s.bulletinTime = t;
   }
   if ('names' in body) s.bulletinNames = !!body.names;
+  if ('tbThanks' in body) s.tbThanks = !!body.tbThanks;
   if (Array.isArray(body.skip)) s.bulletinSkip = [...new Set(body.skip.map(String))].filter((id) => voters().some((u) => u.id === id));
   writeDb();
   return { ...stateFor(user), notice: 'Tiedoteasetukset tallennettu.' };
 }, { admin: true });
 
 route('GET', '/api/admin/bulletin-preview', () => ({ text: bulletinText() || 'Tiedotetta ei lähetetä vaiheessa 6 (äänestys suljettu).' }), { admin: true });
+route('GET', '/api/admin/tb-thanks-preview', () => ({ text: tbThanksParts().join('\n\n— seuraava viesti —\n\n') }), { admin: true });
 
 route('POST', '/api/admin/bulletin-send', async ({ user }) => {
   if (!db.settings.publicWebhook) fail(400, 'Aseta ensin osallistujien kanavan webhook.');

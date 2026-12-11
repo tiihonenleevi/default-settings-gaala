@@ -741,6 +741,7 @@ function bulletinPanel() {
           <input class="input" id="b-time" type="time" style="max-width:200px" value="${esc(b.time || '')}">
           <span class="small muted">Tyhjä = ei automaattista lähetystä, vain "Lähetä nyt".</span></div>
         <label class="check small" style="grid-column:1/-1"><input type="checkbox" id="b-names" ${b.names !== false ? 'checked' : ''}> Listaa tiedotteessa lukitsemattomien nimet (ei, jos kukaan ei ole vielä lukinnut)</label>
+        <label class="check small" style="grid-column:1/-1"><input type="checkbox" id="b-tbthanks" ${b.tbThanks !== false ? 'checked' : ''}> Lähetä botin kiitosviesti, kun TieBreaker suljetaan (kerran)${b.tbThanksSentAt ? ` <span class="muted">· lähetetty ${fmtTime(b.tbThanksSentAt)}</span>` : ''}</label>
         <fieldset class="bskip" style="grid-column:1/-1">
           <legend class="small">Ei mukana tiedotteessa</legend>
           <p class="small muted" style="margin:0">Esim. adminit, jotka ehdottavat mutta eivät äänestä. Valitut eivät näy tiedotteen lukumäärissä ("7/12 jäsentä") eivätkä nimilistassa. Adminien kanavan muistutuksiin tämä ei vaikuta.</p>
@@ -750,6 +751,7 @@ function bulletinPanel() {
       <div class="row" style="gap:10px;flex-wrap:wrap">
         <button class="btn btn--secondary btn--sm" type="submit">Tallenna tiedoteasetukset</button>
         <button class="btn btn--ghost" type="button" data-act="bulletin-preview">Esikatsele</button>
+        <button class="btn btn--ghost" type="button" data-act="tb-thanks-preview">Esikatsele kiitosviesti</button>
         ${b.set ? '<button class="btn btn--ghost" type="button" data-act="bulletin-send">Lähetä nyt</button><button class="btn btn--ghost" type="button" data-act="bulletin-remove">Poista webhook</button>' : ''}
       </div>
       ${bulletinPreview !== null ? `<div class="bulletin-preview"><p class="small muted" style="margin:0 0 8px">Esikatselu suunnilleen niin kuin se näkyy Discordissa:</p><div class="bulletin-text">${discordMd(bulletinPreview)}</div></div>` : ''}
@@ -1550,7 +1552,8 @@ function tieBreakerAdminView(cats) {
     ${tb && tb.open ? `
       <div class="row" style="gap:8px;justify-content:flex-start;flex-wrap:wrap">
         <button class="btn btn--primary btn--sm" data-act="tb-close">Sulje TieBreaker</button>
-      </div>` : withFinalists.length ? `
+      </div>
+      ${a.bulletin && a.bulletin.set && a.bulletin.tbThanks && !a.bulletin.tbThanksSentAt ? '<p class="small muted" style="margin:0">Sulkeminen lähettää botin kiitosviestin osallistujien kanavalle (asetus Julkinen päivittäinen tiedote -kortissa).</p>' : ''}` : withFinalists.length ? `
       <form id="tb-form" class="tb-form">
         <div class="field"><label for="tb-cat">Kategoria</label>
           <select class="input" id="tb-cat" data-act="tb-cat">${withFinalists.map((c) => `<option value="${c.id}" ${c.id === selCat ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></div>
@@ -2668,6 +2671,9 @@ document.addEventListener('click', async (e) => {
     case 'bulletin-preview':
       try { bulletinPreview = (await api('GET', '/api/admin/bulletin-preview')).text; render(); } catch {}
       break;
+    case 'tb-thanks-preview':
+      try { bulletinPreview = (await api('GET', '/api/admin/tb-thanks-preview')).text; render(); } catch {}
+      break;
     case 'bulletin-send':
       if (confirm('Lähetetäänkö tiedote nyt osallistujien kanavalle? Tämän päivän automaattista tiedotetta ei silloin lähetetä erikseen.')) await api('POST', '/api/admin/bulletin-send', {}).catch(() => {});
       break;
@@ -3292,7 +3298,7 @@ document.addEventListener('submit', async (e) => {
     } else if (f.id === 'award-base-form') {
       await api('POST', '/api/admin/settings', { awardBaseUrl: v('aw-base') });
     } else if (f.id === 'bulletin-form') {
-      const body = { roleId: v('b-role'), time: v('b-time'), names: !!document.getElementById('b-names')?.checked, skip: [...document.querySelectorAll('[data-bskip]:checked')].map((x) => x.dataset.bskip) };
+      const body = { roleId: v('b-role'), time: v('b-time'), names: !!document.getElementById('b-names')?.checked, tbThanks: !!document.getElementById('b-tbthanks')?.checked, skip: [...document.querySelectorAll('[data-bskip]:checked')].map((x) => x.dataset.bskip) };
       const url = v('b-url');
       if (url) body.webhook = url;
       await api('POST', '/api/admin/bulletin-settings', body);
