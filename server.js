@@ -781,8 +781,8 @@ function adminView() {
     hofPublished: !!db.settings.hofPublished,
     awards: awardsAdmin(),
     // Discord-ilmoitukset: osoitetta ei koskaan lähetetä selaimeen, vain tieto siitä, onko se asetettu
-    notify: { set: !!webhookUrl(), fromEnv: !db.settings.discordWebhook && !!process.env.DISCORD_WEBHOOK, kinds: Object.fromEntries(Object.keys(NOTIFY_KINDS).map((k) => [k, notifyOn(k)])), reminderTime: reminderTime() },
-    bulletin: { set: !!db.settings.publicWebhook, roleId: db.settings.publicRoleId || '', time: bulletinTime(), names: bulletinNamesOn(), skip: [...bulletinSkip()], tbThanks: db.settings.tbThanks !== false, tbThanksSentAt: db.settings.tbThanksSentAt || '', lastSent: db.settings.bulletinLastSent || '' },
+    notify: { off: db.settings.discordOff || '', set: !!webhookUrl(), fromEnv: !db.settings.discordWebhook && !!process.env.DISCORD_WEBHOOK, kinds: Object.fromEntries(Object.keys(NOTIFY_KINDS).map((k) => [k, notifyOn(k)])), reminderTime: reminderTime() },
+    bulletin: { set: !!db.settings.publicWebhook, roleId: db.settings.publicRoleId || '', time: bulletinTime(), names: bulletinNamesOn(), skip: [...bulletinSkip()], tbThanks: db.settings.tbThanks !== false, tbThanksSentAt: db.settings.tbThanksSentAt || '', off: db.settings.discordOff || '', lastSent: db.settings.bulletinLastSent || '' },
     rankCats: rankNeed(null).filter((x) => x.need > 0).length,
     voters: { p1: new Set(db.categories.filter((c) => c.by).map((c) => c.by)).size, p2: new Set(db.catVotes.map((v) => v.userId)).size, p3: new Set(db.nominees.filter((n) => n.by).map((n) => n.by)).size, p4: Object.keys(db.nomRanks).filter((uid) => db.users[uid] && advancedCats().some((c) => myRanking(uid, c.id).some(Boolean))).length, p5: Object.keys(db.finalVotes).length },
     locked: Object.values(db.users).filter((u) => !u.root && !u.tester && isLocked(u)).length,
@@ -1343,6 +1343,7 @@ route('POST', '/api/admin/reset', ({ user, body }) => {
   db.catVotes = []; db.nominees = []; db.nomRanks = {}; db.nomRankAt = {};
   db.finalVotes = {}; db.finalVoteAt = {}; db.feedback = []; db.survey = {}; db.tiebreaker = null;
   db.settings.phase = 1; db.settings.deadline = ''; db.settings.nextStart = ''; db.settings.phaseEnds = {};
+  db.settings.tbThanksSentAt = ''; db.settings.discordOff = '';
   for (const u of Object.values(db.users)) { u.locked = {}; u.unlockRequest = {}; }
   if (body.users) for (const u of Object.values(db.users)) if (!u.root) delete db.users[u.id];
   db.photoSuggestions = (db.photoSuggestions || []).filter((x) => db.users[x.personId]);
@@ -1932,8 +1933,11 @@ function browserName(ua) {
 // Jono: viestit lähetetään yksi kerrallaan, ja ruuhkassa useampi yhdistetään yhdeksi (Discordin raja ~30 / min)
 const notifyQueue = [];
 let notifyBusy = false;
+// Botti eläkkeellä: TieBreakerin kiitosviestin jälkeen kaikki Discord-viestit (adminien ilmoitukset, muistutukset ja
+// julkinen tiedote) ovat pois päältä, kunnes admin ottaa ne takaisin käyttöön hallinnasta.
+function discordOff() { return !!db.settings.discordOff; }
 function notify(kind, text) {
-  if (!webhookUrl() || !notifyOn(kind)) return;
+  if (!webhookUrl() || !notifyOn(kind) || discordOff()) return;
   notifyQueue.push(String(text).slice(0, 1900));
   if (notifyQueue.length > 40) notifyQueue.splice(0, notifyQueue.length - 40);
   pumpNotify();
@@ -2129,7 +2133,7 @@ function bulletinText() {
 
 async function sendBulletin() {
   const content = bulletinText();
-  if (!content || !db.settings.publicWebhook) return { ok: false, status: 0 };
+  if (!content || !db.settings.publicWebhook || discordOff()) return { ok: false, status: 0 };
   const roles = db.settings.publicRoleId ? [db.settings.publicRoleId] : [];
   const r = await postDiscord(content, db.settings.publicWebhook, { allowed_mentions: { parse: [], roles } });
   if (r.ok) { db.settings.bulletinLastSent = now(); writeDb(); }
@@ -2139,7 +2143,7 @@ async function sendBulletin() {
 
 function bulletinTick() {
   const ph = db.settings.phase; const time = bulletinTime();
-  if (!db.settings.publicWebhook || !time || ph < 1 || ph > LAST_OPEN) return;
+  if (!db.settings.publicWebhook || !time || ph < 1 || ph > LAST_OPEN || discordOff()) return;
   const t = tzNow();
   if (t.time < time) return;
   const sent = (db.notifySent = db.notifySent || {});
@@ -2191,6 +2195,12 @@ async function sendTbThanks() {
       const r = await postDiscord(part, s.publicWebhook, { allowed_mentions: { parse: [], roles: i === 0 ? roles : [] } });
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
     }
+    // Hyvästit sanottu: viimeinen viesti adminien kanavalle ja sen jälkeen botti hiljenee kokonaan
+    if (webhookUrl() && !discordOff()) {
+      notifyQueue.push('🤖 **Botti jäi eläkkeelle.** TieBreakerin kiitosviesti lähti osallistujien kanavalle, ja Discord-viestit ovat nyt pois päältä molemmilta kanavilta. Ne saa takaisin hallinnasta (Discord-ilmoitukset → Ota Discord-viestit takaisin käyttöön).');
+      pumpNotify();
+    }
+    s.discordOff = now(); writeDb();
   } catch (e) {
     s.tbThanksSentAt = ''; writeDb(); // epäonnistui: seuraava sulku yrittää uudelleen
     console.error(`[discord] TieBreakerin kiitosviesti epäonnistui: ${(e && e.message) || e}`);
@@ -2228,6 +2238,7 @@ route('GET', '/api/admin/tb-thanks-preview', () => ({ text: tbThanksParts().join
 
 route('POST', '/api/admin/bulletin-send', async ({ user }) => {
   if (!db.settings.publicWebhook) fail(400, 'Aseta ensin osallistujien kanavan webhook.');
+  if (discordOff()) fail(409, 'Botti on eläkkeellä: Discord-viestit ovat pois päältä. Ota ne ensin takaisin käyttöön.');
   if (!bulletinText()) fail(409, 'Tiedotetta ei lähetetä vaiheessa 6 (äänestys suljettu).');
   let r;
   try { r = await sendBulletin(); } catch (e) { fail(502, `Discordiin ei saatu yhteyttä: ${(e && e.message) || e}`); }
@@ -2260,6 +2271,7 @@ route('POST', '/api/admin/notify-settings', ({ user, body }) => {
 
 route('POST', '/api/admin/notify-test', async ({ user }) => {
   if (!webhookUrl()) fail(400, 'Aseta ensin webhook-osoite.');
+  if (discordOff()) fail(409, 'Botti on eläkkeellä: Discord-viestit ovat pois päältä. Ota ne ensin takaisin käyttöön.');
   const ph = db.settings.phase; const missing = unlockedVoters(ph);
   let r;
   try {
@@ -2270,6 +2282,11 @@ route('POST', '/api/admin/notify-test', async ({ user }) => {
   if (r.status === 401 || r.status === 404) fail(400, 'Discord ei tunnista webhookia. Onko se poistettu? Luo uusi ja tallenna se.');
   if (!r.ok) fail(502, `Discord vastasi virheellä (HTTP ${r.status}).`);
   return { ...stateFor(user), notice: 'Testiviesti lähetetty Discordiin.' };
+}, { admin: true });
+
+route('POST', '/api/admin/discord-resume', ({ user }) => {
+  db.settings.discordOff = ''; writeDb();
+  return { ...stateFor(user), notice: 'Discord-viestit ovat taas käytössä. Kiitosviestiä ei lähetetä uudelleen.' };
 }, { admin: true });
 
 // ---------- Staattiset tiedostot ----------

@@ -686,8 +686,9 @@ function notifyPanel() {
   return `
     <form class="panel notify-panel" id="notify-form">
       <p class="eyebrow">Discord-ilmoitukset</p>
+      ${n.off ? `<div class="bot-retired small"><span><b>🤖 Botti on eläkkeellä</b> (${fmtTime(n.off)}). TieBreakerin kiitosviestin jälkeen kaikki Discord-viestit ovat pois päältä: adminien ilmoitukset, muistutukset ja julkinen tiedote.</span><div><button class="btn btn--ghost btn--sm" type="button" data-act="discord-resume">Ota Discord-viestit takaisin käyttöön</button></div></div>` : ''}
       <p class="small" style="margin:0">${n.set
-        ? `<b class="notify-on">● Käytössä.</b> ${n.fromEnv ? 'Webhook tulee palvelimen ympäristömuuttujasta (DISCORD_WEBHOOK).' : 'Webhook on tallennettu palvelimelle.'}`
+        ? `${n.off ? '<b class="notify-off">● Tauolla (botti eläkkeellä).</b>' : '<b class="notify-on">● Käytössä.</b>'} ${n.fromEnv ? 'Webhook tulee palvelimen ympäristömuuttujasta (DISCORD_WEBHOOK).' : 'Webhook on tallennettu palvelimelle.'}`
         : '<b class="notify-off">● Pois päältä.</b> Liitä alle Discord-kanavan webhook-osoite (kanavan asetukset → Integraatiot → Webhookit).'}</p>
       <div class="field"><label for="n-url">${n.set ? 'Vaihda webhook-osoite' : 'Webhook-osoite'}</label>
         <input class="input" id="n-url" type="password" autocomplete="off" spellcheck="false" placeholder="https://discord.com/api/webhooks/…" data-keep>
@@ -727,6 +728,7 @@ function bulletinPanel() {
   return `
     <form class="panel notify-panel" id="bulletin-form">
       <p class="eyebrow">Julkinen päivittäinen tiedote</p>
+      ${b.off ? '<p class="small bot-retired" style="margin:0"><b>🤖 Botti on eläkkeellä:</b> tiedotteita ei lähetetä. Discord-viestit saa takaisin Discord-ilmoitukset-kortista.</p>' : ''}
       <p class="small" style="margin:0">${b.set
         ? `<b class="notify-on">● Käytössä.</b> Tiedote lähtee osallistujien kanavalle ${b.time ? `joka päivä klo ${esc(b.time)}` : 'vain käsin (kellonaika tyhjä)'} vaiheissa 1–5.${b.lastSent ? ` Viimeksi lähetetty ${fmtTime(b.lastSent)}.` : ''}`
         : '<b class="notify-off">● Pois päältä.</b> Virallinen kaksikielinen tiedote osallistujien kanavalle: montako on lyönyt vaiheen lukkoon, ketkä eivät vielä ole ja paljonko aikaa on jäljellä.'}</p>
@@ -741,7 +743,7 @@ function bulletinPanel() {
           <input class="input" id="b-time" type="time" style="max-width:200px" value="${esc(b.time || '')}">
           <span class="small muted">Tyhjä = ei automaattista lähetystä, vain "Lähetä nyt".</span></div>
         <label class="check small" style="grid-column:1/-1"><input type="checkbox" id="b-names" ${b.names !== false ? 'checked' : ''}> Listaa tiedotteessa lukitsemattomien nimet (ei, jos kukaan ei ole vielä lukinnut)</label>
-        <label class="check small" style="grid-column:1/-1"><input type="checkbox" id="b-tbthanks" ${b.tbThanks !== false ? 'checked' : ''}> Lähetä botin kiitosviesti, kun TieBreaker suljetaan (kerran)${b.tbThanksSentAt ? ` <span class="muted">· lähetetty ${fmtTime(b.tbThanksSentAt)}</span>` : ''}</label>
+        <label class="check small" style="grid-column:1/-1"><input type="checkbox" id="b-tbthanks" ${b.tbThanks !== false ? 'checked' : ''}> Lähetä botin kiitosviesti, kun TieBreaker suljetaan (kerran). Sen jälkeen botti lopettaa kaikki Discord-viestit molemmilta kanavilta.${b.tbThanksSentAt ? ` <span class="muted">· lähetetty ${fmtTime(b.tbThanksSentAt)}</span>` : ''}</label>
         <fieldset class="bskip" style="grid-column:1/-1">
           <legend class="small">Ei mukana tiedotteessa</legend>
           <p class="small muted" style="margin:0">Esim. adminit, jotka ehdottavat mutta eivät äänestä. Valitut eivät näy tiedotteen lukumäärissä ("7/12 jäsentä") eivätkä nimilistassa. Adminien kanavan muistutuksiin tämä ei vaikuta.</p>
@@ -1553,7 +1555,7 @@ function tieBreakerAdminView(cats) {
       <div class="row" style="gap:8px;justify-content:flex-start;flex-wrap:wrap">
         <button class="btn btn--primary btn--sm" data-act="tb-close">Sulje TieBreaker</button>
       </div>
-      ${a.bulletin && a.bulletin.set && a.bulletin.tbThanks && !a.bulletin.tbThanksSentAt ? '<p class="small muted" style="margin:0">Sulkeminen lähettää botin kiitosviestin osallistujien kanavalle (asetus Julkinen päivittäinen tiedote -kortissa).</p>' : ''}` : withFinalists.length ? `
+      ${a.bulletin && a.bulletin.set && a.bulletin.tbThanks && !a.bulletin.tbThanksSentAt ? '<p class="small muted" style="margin:0">Sulkeminen lähettää botin kiitosviestin osallistujien kanavalle, ja sen jälkeen botti lopettaa kaikki Discord-viestit (myös adminien kanavalle). Asetus on Julkinen päivittäinen tiedote -kortissa.</p>' : ''}` : withFinalists.length ? `
       <form id="tb-form" class="tb-form">
         <div class="field"><label for="tb-cat">Kategoria</label>
           <select class="input" id="tb-cat" data-act="tb-cat">${withFinalists.map((c) => `<option value="${c.id}" ${c.id === selCat ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></div>
@@ -2676,6 +2678,9 @@ document.addEventListener('click', async (e) => {
       break;
     case 'bulletin-send':
       if (confirm('Lähetetäänkö tiedote nyt osallistujien kanavalle? Tämän päivän automaattista tiedotetta ei silloin lähetetä erikseen.')) await api('POST', '/api/admin/bulletin-send', {}).catch(() => {});
+      break;
+    case 'discord-resume':
+      if (confirm('Otetaanko Discord-viestit takaisin käyttöön? Adminien ilmoitukset, muistutukset ja julkinen tiedote alkavat taas lähteä.')) await api('POST', '/api/admin/discord-resume', {}).catch(() => {});
       break;
     case 'bulletin-remove':
       if (confirm('Poistetaanko osallistujien kanavan webhook? Päivittäiset tiedotteet loppuvat.')) await api('POST', '/api/admin/bulletin-settings', { webhook: '' }).catch(() => {});
