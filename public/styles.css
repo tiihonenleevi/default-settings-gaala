@@ -992,7 +992,7 @@ td.tester input { width: 18px; height: 18px; accent-color: var(--red); }
 /* ---------- Palkintosivu (pokaalin QR-koodi) ---------- */
 .award-page { min-height: 100vh; display: grid; grid-template-rows: auto 1fr auto; }
 .award-top { display: flex; justify-content: center; padding: 28px 16px 0; }
-.award-main { display: grid; gap: 36px; align-content: start; padding-block: 40px 56px; text-align: center; }
+.award-main { width: 100%; display: grid; gap: 36px; align-content: start; padding-block: 40px 56px; text-align: center; }
 .award-head { display: grid; gap: 14px; justify-items: center; }
 .award-title { font-size: clamp(40px, 7vw, 80px); max-width: 18ch; }
 .award-head .lead { max-width: 56ch; margin: 0; }
@@ -1271,3 +1271,7 @@ button.vid-media:focus-visible { outline: 2px solid var(--focus); outline-offset
 .podium-card.has-video:hover .podium-play, .podium-card.has-video:focus-visible .podium-play { transform: scale(1.08); background: rgba(12, 9, 8, .9); }
 .podium-card.has-video:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
 .podium-watch { margin-top: 6px; font-size: 12px; letter-spacing: .12em; text-transform: uppercase; color: var(--gold-text); }
+
+/* Palkintokoroke, kun sijoittuneita on yli kolme (tasapeli 3. sijasta): kaikki samanlevyisinä vierekkäin */
+.podium.is-many { grid-template-columns: repeat(var(--podium-cols, 4), minmax(0, 1fr)); max-width: 1180px; }
+@media (max-width: 640px) { .podium.is-many { grid-template-columns: 1fr 1fr; } }

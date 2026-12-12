@@ -258,23 +258,33 @@ function awardPage() {
   const a = award;
   if (!a) return `<div class="award-page"><main class="wrap award-main"><p class="muted">Ladataan…</p></main></div>`;
   if (a.error) return `<div class="award-page"><main class="wrap award-main">${brand()}<h1 class="h1" style="margin-top:32px">${esc(a.error)}</h1></main>${footer()}</div>`;
-  const col = (pl) => {
-    const list = a.published ? a.places.filter((x) => x.place === pl) : [{ hidden: true }];
-    if (!list.length) return `<div class="podium-col place-${pl} is-empty" aria-hidden="true"></div>`;
-    return `
-      <div class="podium-col place-${pl}">
-        <p class="podium-place">${PLACE_LABEL[pl]}</p>
-        ${list.map((x) => x.hidden ? `
-        <article class="nom-card podium-card is-secret" aria-label="${PLACE_LABEL[pl]}: julkistetaan Gaalassa">
-          <div class="nom-media"><div class="nom-mono"><span>?</span></div></div>
-          <div class="nom-body"><h2 class="h3">Julkistetaan Gaalassa</h2></div>
-        </article>` : `
+  // Jokainen sijoittunut saa oman pylvään. Järjestys kuten palkintokorokkeella: toinen vasemmalle, paras keskelle,
+  // kolmas oikealle. Väri ja korkeus tulevat todellisesta sijasta, joten tasapeli 2. sijasta näkyy kahtena
+  // vierekkäisenä hopeisena korttina (ei päällekkäin) ja tasapeli 1. sijasta kahtena kultaisena.
+  const card = (x) => `
         <article class="nom-card podium-card${x.videos && x.videos.length ? ' has-video' : ''}"${x.videos && x.videos.length ? ` data-act="award-video" data-i="${a.places.indexOf(x)}" role="button" tabindex="0" aria-label="${esc(x.name)}: katso video"` : ''}>
           <div class="nom-media">${portrait(x)}${x.videos && x.videos.length ? `<span class="podium-play" aria-hidden="true">▶</span>` : ''}</div>
           <div class="nom-body"><h2 class="h3">${esc(x.name)}</h2>${x.reason ? `<p>${esc(x.reason)}</p>` : ''}${awardScore(x)}${x.videos && x.videos.length ? `<span class="podium-watch">▶ Katso ${x.videos.length > 1 ? `videot (${x.videos.length})` : 'video'}</span>` : ''}</div>
-        </article>`).join('')}
+        </article>`;
+  const secret = (pl) => `
+      <div class="podium-col place-${pl}">
+        <p class="podium-place">${PLACE_LABEL[pl]}</p>
+        <article class="nom-card podium-card is-secret" aria-label="${PLACE_LABEL[pl]}: julkistetaan Gaalassa">
+          <div class="nom-media"><div class="nom-mono"><span>?</span></div></div>
+          <div class="nom-body"><h2 class="h3">Julkistetaan Gaalassa</h2></div>
+        </article>
       </div>`;
-  };
+  const empty = (pl) => `<div class="podium-col place-${pl} is-empty" aria-hidden="true"></div>`;
+  const full = (x) => `
+      <div class="podium-col place-${x.place}">
+        <p class="podium-place">${PLACE_LABEL[x.place]}</p>${card(x)}
+      </div>`;
+  const ranked = a.published ? a.places.slice().sort((p, q) => p.place - q.place) : [];
+  const slots = ranked.length ? [ranked[1], ranked[0], ...ranked.slice(2)] : [];
+  while (slots.length < 3) slots.push(null);
+  const columns = !a.published ? secret(2) + secret(1) + secret(3)
+    : slots.map((x, i) => (x ? full(x) : empty(i === 0 ? 2 : 3))).join('');
+  const many = a.published && slots.length > 3 ? ` style="--podium-cols:${slots.length}"` : '';
   const hofHref = `/#hall-of-fame${a.archived ? '/' + a.year : ''}`;
   return `
   <div class="award-page">
@@ -286,7 +296,7 @@ function awardPage() {
         ${a.description ? `<p class="lead">${esc(a.description)}</p>` : ''}
         ${a.published ? '' : '<p class="award-wait">Voittaja julkistetaan Gaalassa.</p>'}
       </header>
-      <div class="podium${a.published ? '' : ' is-waiting'}">${col(2)}${col(1)}${col(3)}</div>
+      <div class="podium${a.published ? '' : ' is-waiting'}${many ? ' is-many' : ''}"${many}>${columns}</div>
       <div class="award-actions">
         <a class="btn btn--secondary" href="${hofHref}" data-act="award-hof">Hall of Fame · kaikki voittajat</a>
         ${a.loggedIn ? '' : '<p class="small muted" style="margin:0">Hall of Fame näkyy Gaalan jäsenille kirjautumisen jälkeen.</p>'}
