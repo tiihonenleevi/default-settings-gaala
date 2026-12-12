@@ -109,7 +109,7 @@ Hallinnan **TieBreaker**-kortista (vaiheesta 5 eteenpäin) avataan erillinen top
 - Tulokset (pisteet, sijajakauma ja kuka antoi minkäkin sijan) näkyvät vain hallinnassa. Järjestys pisteiden mukaan; tasapisteissä ratkaisee enemmän 1. sijoja, sitten 2. sijoja.
 - Kun TieBreaker suljetaan, tiedotusbotti lähettää osallistujien kanavalle kerran koomisen kiitos- ja anteeksipyyntöviestin (ei tulosta). Viestin voi esikatsella ja ottaa pois päältä Julkinen päivittäinen tiedote -kortista.
 - Kiitosviestin jälkeen botti jää eläkkeelle: adminien kanavalle lähtee vielä ilmoitus siitä, ja sen jälkeen kaikki Discord-viestit (adminien ilmoitukset, muistutukset, julkinen tiedote, testiviestit) ovat pois päältä. Ne saa takaisin hallinnasta: Discord-ilmoitukset → Ota Discord-viestit takaisin käyttöön.
-- Suljettu tulos jää hallintaan. Saman kategorian ja samojen ehdokkaiden uudelleenavaus säilyttää annetut äänet; muutetuilla valinnoilla aloitetaan alusta. Avaamisesta ja sulkemisesta lähtee ilmoitus adminien Discord-kanavalle (vaiheilmoitukset).
+- Suljettu tulos jää hallintaan ja ratkaisee kategorian sijat: palkintosivuilla, tuloksissa ja Hall of Fame -arkistoinnissa TieBreakerin ehdokkaat järjestetään TieBreakerin pisteillä (käsin asetetut sijat menevät edelle). Palkintosivuilla näkyvät pisteet: TieBreakerin pisteet ja finaalin äänet, muissa kategorioissa finaalin äänet. Saman kategorian ja samojen ehdokkaiden uudelleenavaus säilyttää annetut äänet; muutetuilla valinnoilla aloitetaan alusta. Avaamisesta ja sulkemisesta lähtee ilmoitus adminien Discord-kanavalle (vaiheilmoitukset).
 
 ## Ehdokkaiden videot
 

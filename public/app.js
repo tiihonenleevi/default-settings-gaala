@@ -243,6 +243,15 @@ async function loadAward() {
 
 const PLACE_LABEL = { 1: '1. sija', 2: '2. sija', 3: '3. sija' };
 // Palkintokorokkeen järjestys: 2. vasemmalla, 1. keskellä korkeimmalla, 3. oikealla
+// Pisteet palkintosivulla: TieBreakerin pisteet (jos kategoria ratkaistiin TieBreakerilla) ja finaalin äänet
+const votesTxt = (n) => `${n} ${n === 1 ? 'ääni' : 'ääntä'}`;
+const pointsTxt = (n) => `${n} ${n === 1 ? 'piste' : 'pistettä'}`;
+function awardScore(x) {
+  if (x.tbPoints != null) return `<p class="podium-score"><b>${pointsTxt(x.tbPoints)}</b> TieBreakerissa${x.votes != null ? `<span>Finaali: ${votesTxt(x.votes)}</span>` : ''}</p>`;
+  if (x.votes != null) return `<p class="podium-score"><b>${votesTxt(x.votes)}</b> finaalissa</p>`;
+  return '';
+}
+
 function awardPage() {
   const a = award;
   if (!a) return `<div class="award-page"><main class="wrap award-main"><p class="muted">Ladataan…</p></main></div>`;
@@ -260,7 +269,7 @@ function awardPage() {
         </article>` : `
         <article class="nom-card podium-card">
           <div class="nom-media">${portrait(x)}</div>
-          <div class="nom-body"><h2 class="h3">${esc(x.name)}</h2>${x.reason ? `<p>${esc(x.reason)}</p>` : ''}</div>
+          <div class="nom-body"><h2 class="h3">${esc(x.name)}</h2>${x.reason ? `<p>${esc(x.reason)}</p>` : ''}${awardScore(x)}</div>
         </article>`).join('')}
       </div>`;
   };
@@ -411,7 +420,8 @@ function awardsPanel() {
   const A = state.admin.awards;
   if (!A || (!A.current.length && !A.archived.length)) return '';
   ensureQrLib();
-  const placesTxt = (pl) => (pl.length ? pl.map((x) => `${x.place}. ${esc(x.name)}`).join(' · ') : '<span class="muted">Ei vielä sijoja (finaaliääniä ei ole).</span>');
+  const sc = (x) => (x.tbPoints != null ? ` <span class="muted">(TieBreaker ${x.tbPoints} p)</span>` : x.votes != null ? ` <span class="muted">(${votesTxt(x.votes)})</span>` : '');
+  const placesTxt = (pl) => (pl.length ? pl.map((x) => `${x.place}. ${esc(x.name)}${sc(x)}`).join(' · ') : '<span class="muted">Ei vielä sijoja (finaaliääniä ei ole).</span>');
   const item = (x, cur) => `
       <div class="award-item">
         <a href="${esc(awardUrl(x.token))}" target="_blank" rel="noopener" title="Avaa palkintosivu">${qrSvg(awardUrl(x.token))}</a>
@@ -429,7 +439,7 @@ function awardsPanel() {
           <div class="award-places-edit">
             ${x.finalists.map((f) => `<label class="row" style="gap:10px;align-items:center"><select class="input" style="max-width:110px" data-award-place="${f.id}">
               <option value="">–</option>${[1, 2, 3].map((pl) => `<option value="${pl}" ${(x.manual ? f.place : (x.places.find((p) => p.name === f.name) || {}).place) === pl ? 'selected' : ''}>${pl}. sija</option>`).join('')}</select>
-              <span>${esc(f.name)} <span class="muted small">(${f.votes} ${f.votes === 1 ? 'ääni' : 'ääntä'})</span></span></label>`).join('')}
+              <span>${esc(f.name)} <span class="muted small">(${votesTxt(f.votes)}${f.tbPoints != null ? `, TieBreaker ${f.tbPoints} p` : ''})</span></span></label>`).join('')}
             <div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn btn--secondary btn--sm" type="button" data-act="award-places-save" data-id="${x.id}">Tallenna sijat</button>
             ${x.manual ? `<button class="btn btn--ghost" type="button" data-act="award-places-reset" data-id="${x.id}">Laske äänistä</button>` : ''}</div>
           </div>` : ''}

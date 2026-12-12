@@ -743,13 +743,12 @@ function finalCounts() {
   return m;
 }
 
+// Voittajat = 1. sija samalla laskennalla kuin palkintosivuilla (finaaliäänet, suljettu TieBreaker ja käsin asetetut sijat)
 function winnersFor(categoryIds) {
-  const counts = finalCounts();
   const out = {};
   for (const cid of categoryIds) {
-    const fins = db.nominees.filter((n) => n.categoryId === cid && n.finalist);
-    const max = Math.max(0, ...fins.map((n) => counts[n.id] || 0));
-    out[cid] = max === 0 ? [] : fins.filter((n) => (counts[n.id] || 0) === max).map((n) => n.id);
+    const cat = db.categories.find((c) => c.id === cid);
+    out[cid] = cat ? placesFor(cat).filter((x) => x.place === 1).map((x) => x.n.id) : [];
   }
   return out;
 }
@@ -1363,6 +1362,11 @@ route('POST', '/api/admin/hof', ({ user, body }) => {
   if (body.id && !entry) fail(404, 'Vuotta ei löydy.');
   if (db.hallOfFame.some((y) => y.year === year && y !== entry)) fail(409, `Vuosi ${year} on jo Hall of Famessa. Muokkaa sitä.`);
   const before = entry ? hofImages([entry]) : new Set();
+  // Arkistoinnissa tallennetut pisteet (finaaliäänet, TieBreaker) säilyvät muokatessa saman nimisellä ehdokkaalla
+  if (entry) for (const c of categories) {
+    const old = entry.categories.find((x) => x.awardToken === c.awardToken);
+    if (old) for (const n of c.nominees) { const o = old.nominees.find((x) => x.name === n.name); if (o) Object.assign(n, scoreOf(o)); }
+  }
   if (entry) Object.assign(entry, { year, cover, categories, updatedAt: now() });
   else db.hallOfFame.push({ id: newId(), year, cover, categories, createdAt: now() });
   writeDb();
@@ -1435,9 +1439,10 @@ route('POST', '/api/admin/hof/archive', ({ user, body }) => {
   // Sijat 1.–3. samalla tavalla kuin palkintosivuilla; palkintosivun linkki (QR) siirtyy kategorian mukana
   const categories = cats.map((c) => {
     const places = Object.fromEntries(placesFor(c).map((x) => [x.n.id, x.place]));
+    const counts = finalCounts(); const tb = tbResultFor(c.id) || {};
     return {
       name: c.name, description: c.description || '', awardToken: c.awardToken || newAwardToken(),
-      nominees: db.nominees.filter((n) => n.categoryId === c.id && n.finalist).map((n) => ({ name: nomName(n), reason: n.reason || '', personId: n.personId || null, winner: places[n.id] === 1, place: places[n.id] || null, ...copyCardPhoto(n) }))
+      nominees: db.nominees.filter((n) => n.categoryId === c.id && n.finalist).map((n) => ({ name: nomName(n), reason: n.reason || '', personId: n.personId || null, winner: places[n.id] === 1, place: places[n.id] || null, votes: counts[n.id] || 0, tbPoints: tb[n.id] ? tb[n.id].points : null, ...copyCardPhoto(n) }))
         .sort((a, b) => (a.place || 9) - (b.place || 9) || a.name.localeCompare(b.name, 'fi')),
     };
   }).filter((c) => c.nominees.length);
@@ -1816,17 +1821,36 @@ const newAwardToken = () => crypto.randomBytes(8).toString('base64url').slice(0,
 const hofPlace = (n) => ([1, 2, 3].includes(n.place) ? n.place : n.winner ? 1 : null);
 function galaYear() { return Number(tzNow().date.slice(0, 4)); }
 
-// Sijat finaalin äänimääristä (tasapelissä sama sija, kilpailusijoitus 1, 1, 3). Admin voi asettaa sijat käsin.
+// Suljetun TieBreakerin tulokset kategorialle: { nomineeId: { points, places: [1., 2., 3.] } } tai null
+function tbResultFor(catId) {
+  const tb = db.tiebreaker;
+  if (!tb || tb.open || !tb.closedAt || tb.categoryId !== catId) return null;
+  const a = tbAdmin();
+  return a ? Object.fromEntries(a.results.map((r) => [r.id, { points: r.points, places: r.places }])) : null;
+}
+
+// Sijat finaalin äänimääristä (tasapelissä sama sija, kilpailusijoitus 1, 1, 3). Jos kategoriassa on käyty TieBreaker
+// (suljettu), sen ehdokkaat järjestetään TieBreakerin pisteillä (tasan: 1. sijat, sitten 2. sijat). TieBreakerin ehdokkaat
+// pysyvät finaalissa samalla kohdalla kuin paras heistä, joten tasapeli toisesta sijasta ei nosta ketään voittajan ohi.
+// Admin voi asettaa sijat käsin. Jokaiselle palautetaan myös pisteet näytettäväksi (votes, tbPoints).
 function placesFor(cat) {
   const fins = db.nominees.filter((n) => n.categoryId === cat.id && n.finalist);
   const manual = cat.awardPlaces && Object.keys(cat.awardPlaces).length ? cat.awardPlaces : null;
   const counts = finalCounts();
   const v = (n) => counts[n.id] || 0;
+  const tb = tbResultFor(cat.id);
+  const inTb = (n) => !!(tb && tb[n.id]);
+  const blockVotes = Math.max(0, ...fins.filter(inTb).map(v));
+  const key = (n) => (inTb(n) ? [blockVotes, 1, tb[n.id].points, tb[n.id].places[0], tb[n.id].places[1]] : [v(n), 0, 0, 0, 0]);
+  const cmp = (a, b) => { for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] - b[i]; return 0; };
+  const scored = (n) => (inTb(n) ? blockVotes > 0 || tb[n.id].points > 0 : v(n) > 0);
+  const score = (n) => ({ votes: v(n), tbPoints: inTb(n) ? tb[n.id].points : null });
   const list = manual
-    ? fins.map((n) => ({ n, place: [1, 2, 3].includes(manual[n.id]) ? manual[n.id] : null }))
-    : fins.map((n) => ({ n, place: v(n) ? 1 + fins.filter((m) => v(m) > v(n)).length : null }));
-  return list.filter((x) => x.place && x.place <= 3).sort((a, b) => a.place - b.place || nomName(a.n).localeCompare(nomName(b.n), 'fi'));
+    ? fins.map((n) => ({ n, place: [1, 2, 3].includes(manual[n.id]) ? manual[n.id] : null, ...score(n) }))
+    : fins.map((n) => ({ n, place: scored(n) ? 1 + fins.filter((m) => cmp(key(m), key(n)) > 0).length : null, ...score(n) }));
+  return list.filter((x) => x.place && x.place <= 3).sort((a, b) => a.place - b.place || (b.tbPoints ?? -1) - (a.tbPoints ?? -1) || b.votes - a.votes || nomName(a.n).localeCompare(nomName(b.n), 'fi'));
 }
+const scoreOf = (x) => ({ votes: Number.isInteger(x.votes) ? x.votes : null, tbPoints: Number.isInteger(x.tbPoints) ? x.tbPoints : null });
 
 function ensureAwardTokens() {
   let changed = false;
@@ -1850,14 +1874,14 @@ function awardPublic(token) {
   const pub = (photo) => (photo ? { ...photo, src: `/p/${token}/img/${photo.src.slice('/images/'.length)}` } : null);
   if (a.hof) {
     const places = a.cat.nominees.filter((n) => hofPlace(n)).map((n) => ({
-      place: hofPlace(n), name: n.name, reason: n.reason || '', photo: db.settings.safeMode ? null : pub(photoOf(n.image, n.crop)),
+      place: hofPlace(n), name: n.name, reason: n.reason || '', ...scoreOf(n), photo: db.settings.safeMode ? null : pub(photoOf(n.image, n.crop)),
     })).sort((x, y) => x.place - y.place);
     return { year: a.hof.year, name: a.cat.name, description: a.cat.description || '', published: true, archived: true, places };
   }
   const published = !!db.settings.awardsPublished;
   return {
     year: galaYear(), name: a.cat.name, description: a.cat.description || '', published, archived: false,
-    places: published ? placesFor(a.cat).map(({ n, place }) => ({ place, name: nomName(n), reason: n.reason || '', photo: pub(nomPhoto(n)) })) : [],
+    places: published ? placesFor(a.cat).map((x) => ({ place: x.place, name: nomName(x.n), reason: x.n.reason || '', ...scoreOf(x), photo: pub(nomPhoto(x.n)) })) : [],
   };
 }
 
@@ -1888,12 +1912,12 @@ function awardsAdmin() {
     baseUrl: db.settings.awardBaseUrl || '',
     current: advancedCats().map((c) => ({
       id: c.id, name: c.name, token: c.awardToken, manual: !!(c.awardPlaces && Object.keys(c.awardPlaces).length),
-      places: placesFor(c).map(({ n, place }) => ({ place, name: nomName(n) })),
-      finalists: db.nominees.filter((n) => n.categoryId === c.id && n.finalist).map((n) => ({ id: n.id, name: nomName(n), votes: counts[n.id] || 0, place: (c.awardPlaces || {})[n.id] || null })),
+      places: placesFor(c).map((x) => ({ place: x.place, name: nomName(x.n), ...scoreOf(x) })),
+      finalists: db.nominees.filter((n) => n.categoryId === c.id && n.finalist).map((n) => ({ id: n.id, name: nomName(n), votes: counts[n.id] || 0, tbPoints: (tbResultFor(c.id) || {})[n.id]?.points ?? null, place: (c.awardPlaces || {})[n.id] || null })),
     })),
     archived: (db.hallOfFame || []).slice().sort((a, b) => b.year - a.year).map((y) => ({
       year: y.year,
-      categories: y.categories.map((c) => ({ name: c.name, token: c.awardToken, places: c.nominees.filter((n) => hofPlace(n)).map((n) => ({ place: hofPlace(n), name: n.name })).sort((a, b) => a.place - b.place) })),
+      categories: y.categories.map((c) => ({ name: c.name, token: c.awardToken, places: c.nominees.filter((n) => hofPlace(n)).map((n) => ({ place: hofPlace(n), name: n.name, ...scoreOf(n) })).sort((a, b) => a.place - b.place) })),
     })),
   };
 }

@@ -1257,3 +1257,9 @@ button.vid-media:focus-visible { outline: 2px solid var(--focus); outline-offset
 /* Botti eläkkeellä: Discord-viestit pois päältä TieBreakerin kiitosviestin jälkeen */
 .bot-retired { display: grid; gap: 8px; padding: 10px 12px; border-radius: 10px; border: 1px solid rgba(212, 175, 55, .45); background: rgba(212, 175, 55, .08); }
 .bot-retired div { display: flex; }
+
+/* Palkintosivun pisteet kortin alaosassa */
+.podium-score { margin: 4px 0 0; display: grid; gap: 2px; font-size: 13px; color: var(--ink-muted); letter-spacing: .02em; }
+.podium-score b { color: var(--ink); font-weight: 600; font-size: 15px; }
+.place-1 .podium-score b { color: var(--gold-text); }
+.podium-score span { font-size: 12px; opacity: .8; }
