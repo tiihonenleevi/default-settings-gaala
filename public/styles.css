@@ -1263,3 +1263,11 @@ button.vid-media:focus-visible { outline: 2px solid var(--focus); outline-offset
 .podium-score b { color: var(--ink); font-weight: 600; font-size: 15px; }
 .place-1 .podium-score b { color: var(--gold-text); }
 .podium-score span { font-size: 12px; opacity: .8; }
+
+/* Palkintosivun videokortti: painamalla video aukeaa isoon ruutuun */
+.podium-card.has-video { cursor: pointer; }
+.podium-card.has-video .nom-media { position: relative; }
+.podium-play { position: absolute; z-index: 2; right: 12px; top: 12px; width: 40px; height: 40px; display: grid; place-items: center; border-radius: 50%; background: rgba(12, 9, 8, .72); border: 1px solid var(--line-gold); color: var(--gold-light); font-size: 15px; padding-left: 3px; transition: transform .2s ease, background .2s ease; }
+.podium-card.has-video:hover .podium-play, .podium-card.has-video:focus-visible .podium-play { transform: scale(1.08); background: rgba(12, 9, 8, .9); }
+.podium-card.has-video:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
+.podium-watch { margin-top: 6px; font-size: 12px; letter-spacing: .12em; text-transform: uppercase; color: var(--gold-text); }

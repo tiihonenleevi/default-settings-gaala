@@ -136,6 +136,8 @@ document.addEventListener('click', (e) => {
 });
 document.addEventListener('keydown', (e) => {
   if ((e.key === 'Enter' || e.key === ' ') && e.target.classList && e.target.classList.contains('fold-title')) { e.preventDefault(); toggleFold(e.target); }
+  // Painikkeena toimivat kortit (esim. palkintosivun videokortti) näppäimistöllä
+  else if ((e.key === 'Enter' || e.key === ' ') && e.target.matches && e.target.matches('article[role="button"][data-act]')) { e.preventDefault(); e.target.click(); }
 });
 document.addEventListener('toggle', (e) => {
   const d = e.target; if (!(d instanceof HTMLDetailsElement) || !d.closest('.admin')) return;
@@ -267,9 +269,9 @@ function awardPage() {
           <div class="nom-media"><div class="nom-mono"><span>?</span></div></div>
           <div class="nom-body"><h2 class="h3">Julkistetaan Gaalassa</h2></div>
         </article>` : `
-        <article class="nom-card podium-card">
-          <div class="nom-media">${portrait(x)}</div>
-          <div class="nom-body"><h2 class="h3">${esc(x.name)}</h2>${x.reason ? `<p>${esc(x.reason)}</p>` : ''}${awardScore(x)}</div>
+        <article class="nom-card podium-card${x.videos && x.videos.length ? ' has-video' : ''}"${x.videos && x.videos.length ? ` data-act="award-video" data-i="${a.places.indexOf(x)}" role="button" tabindex="0" aria-label="${esc(x.name)}: katso video"` : ''}>
+          <div class="nom-media">${portrait(x)}${x.videos && x.videos.length ? `<span class="podium-play" aria-hidden="true">▶</span>` : ''}</div>
+          <div class="nom-body"><h2 class="h3">${esc(x.name)}</h2>${x.reason ? `<p>${esc(x.reason)}</p>` : ''}${awardScore(x)}${x.videos && x.videos.length ? `<span class="podium-watch">▶ Katso ${x.videos.length > 1 ? `videot (${x.videos.length})` : 'video'}</span>` : ''}</div>
         </article>`).join('')}
       </div>`;
   };
@@ -2695,6 +2697,15 @@ document.addEventListener('click', async (e) => {
     case 'bulletin-remove':
       if (confirm('Poistetaanko osallistujien kanavan webhook? Päivittäiset tiedotteet loppuvat.')) await api('POST', '/api/admin/bulletin-settings', { webhook: '' }).catch(() => {});
       break;
+    case 'award-video': {
+      // Palkintosivu: kortin videot isoon ruutuun (viimeisimmäksi lisätty ensin, kuten esikatselussa)
+      const x = award && award.places[Number(t.dataset.i)];
+      if (x && x.videos && x.videos.length) {
+        const vids = x.videos.slice().reverse();
+        openLightbox(vids.map((v) => ({ src: v.src, poster: v.poster, title: x.name, sub: v.title || x.reason || '' })), 0, `${PLACE_LABEL[x.place]} · ${award.name}`);
+      }
+      break;
+    }
     case 'award-hof': {
       // palkintosivulta Hall of Fameen: muistetaan paluuosoite tälle välilehdelle
       try { sessionStorage.setItem('awardBack', location.pathname); } catch {}

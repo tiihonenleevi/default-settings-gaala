@@ -317,6 +317,25 @@ function nomMediaView(n) {
     return { type: 'video', id: v.id, status: v.status, src: v.file ? `/videos/${v.file}` : null, poster: v.poster ? `/videos/${v.poster}` : null, duration: v.duration || null };
   }).filter(Boolean);
 }
+// Palkintosivun videot: ehdokkaan valmiit videot lisäysjärjestyksessä (kuvat eivät ole mukana)
+function nomAwardVideos(n) {
+  return (n.media || []).filter((m) => m.type === 'video').map((m) => (db.videos || []).find((x) => x.id === m.id))
+    .filter((v) => v && v.status === 'ready' && v.file && !v.draft).map((v) => ({ file: v.file, poster: v.poster || null, title: v.title || '', duration: v.duration || null }));
+}
+// Hall of Fameen arkistoitaessa videot saavat oman nimen (kova linkki, ei vie lisätilaa). Näin alkuperäisen videon
+// poisto Videot-sivulta tai gaalan nollaus ei vie videota palkintosivulta.
+function linkVideoFile(name) {
+  if (!name || !VIDEO_NAME.test(name)) return null;
+  const copy = `${newId()}${path.extname(name)}`;
+  try { fs.linkSync(vpath(name), vpath(copy)); } catch { try { fs.copyFileSync(vpath(name), vpath(copy)); } catch { return null; } }
+  return copy;
+}
+const hofVideoFiles = (entries) => new Set(entries.flatMap((y) => y.categories.flatMap((c) => c.nominees.flatMap((n) => (n.videos || []).flatMap((v) => [v.file, v.poster])))).filter(Boolean));
+function dropUnusedHofVideos(before) {
+  const used = hofVideoFiles(db.hallOfFame || []);
+  const live = new Set((db.videos || []).flatMap((v) => [v.file, v.poster]).filter(Boolean));
+  for (const f of before) if (!used.has(f) && !live.has(f)) rmVideoFile(f);
+}
 const MEDIA_MAX = 6; // liitteitä per ehdotus
 // Ehdokkaan liitteiden poisto (ehdotuksen tai kategorian poiston yhteydessä)
 function deleteNomMedia(n) {
@@ -529,10 +548,14 @@ function serveVideo(req, res, pathname) {
   const name = pathname.slice('/videos/'.length);
   const user = currentUser(req);
   if (!videoAllowed(user, name)) { res.writeHead(404); return res.end(); }
+  streamVideo(req, res, name, 'private, max-age=31536000, immutable');
+}
+// Videotiedoston lähetys (Range-pyynnöt, jotta selain voi kelata ja Safari toistaa)
+function streamVideo(req, res, name, cache) {
   const file = vpath(name);
   fs.stat(file, (err, st) => {
     if (err) { res.writeHead(404); return res.end(); }
-    const headers = { 'Content-Type': VIDEO_MIME[path.extname(name)], 'Accept-Ranges': 'bytes', 'Cache-Control': 'private, max-age=31536000, immutable' };
+    const headers = { 'Content-Type': VIDEO_MIME[path.extname(name)], 'Accept-Ranges': 'bytes', 'Cache-Control': cache };
     let start = 0; let end = st.size - 1; let status = 200;
     const m = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '');
     if (m && (m[1] || m[2])) {
@@ -1365,12 +1388,14 @@ route('POST', '/api/admin/hof', ({ user, body }) => {
   // Arkistoinnissa tallennetut pisteet (finaaliäänet, TieBreaker) säilyvät muokatessa saman nimisellä ehdokkaalla
   if (entry) for (const c of categories) {
     const old = entry.categories.find((x) => x.awardToken === c.awardToken);
-    if (old) for (const n of c.nominees) { const o = old.nominees.find((x) => x.name === n.name); if (o) Object.assign(n, scoreOf(o)); }
+    if (old) for (const n of c.nominees) { const o = old.nominees.find((x) => x.name === n.name); if (o) Object.assign(n, scoreOf(o), o.videos && o.videos.length ? { videos: o.videos } : {}); }
   }
+  const beforeVideos = entry ? hofVideoFiles([entry]) : new Set();
   if (entry) Object.assign(entry, { year, cover, categories, updatedAt: now() });
   else db.hallOfFame.push({ id: newId(), year, cover, categories, createdAt: now() });
   writeDb();
   dropUnusedHofImages(before);
+  dropUnusedHofVideos(beforeVideos);
   return { ...stateFor(user), notice: `Gaala ${year} tallennettu Hall of Fameen.` };
 }, { admin: true, maxBody: 60000 });
 
@@ -1442,7 +1467,8 @@ route('POST', '/api/admin/hof/archive', ({ user, body }) => {
     const counts = finalCounts(); const tb = tbResultFor(c.id) || {};
     return {
       name: c.name, description: c.description || '', awardToken: c.awardToken || newAwardToken(),
-      nominees: db.nominees.filter((n) => n.categoryId === c.id && n.finalist).map((n) => ({ name: nomName(n), reason: n.reason || '', personId: n.personId || null, winner: places[n.id] === 1, place: places[n.id] || null, votes: counts[n.id] || 0, tbPoints: tb[n.id] ? tb[n.id].points : null, ...copyCardPhoto(n) }))
+      nominees: db.nominees.filter((n) => n.categoryId === c.id && n.finalist).map((n) => ({ name: nomName(n), reason: n.reason || '', personId: n.personId || null, winner: places[n.id] === 1, place: places[n.id] || null, votes: counts[n.id] || 0, tbPoints: tb[n.id] ? tb[n.id].points : null, ...copyCardPhoto(n),
+        videos: places[n.id] ? nomAwardVideos(n).map((v) => ({ ...v, file: linkVideoFile(v.file), poster: linkVideoFile(v.poster) })).filter((v) => v.file) : [] }))
         .sort((a, b) => (a.place || 9) - (b.place || 9) || a.name.localeCompare(b.name, 'fi')),
     };
   }).filter((c) => c.nominees.length);
@@ -1458,6 +1484,7 @@ route('DELETE', '/api/admin/hof/:id', ({ user, params }) => {
   db.hallOfFame = db.hallOfFame.filter((y) => y !== entry);
   writeDb();
   dropUnusedHofImages(hofImages([entry]));
+  dropUnusedHofVideos(hofVideoFiles([entry]));
   return { ...stateFor(user), notice: `Gaala ${entry.year} poistettu Hall of Famesta.` };
 }, { admin: true });
 
@@ -1867,21 +1894,23 @@ function findAward(token) {
   return cat ? { cat } : null;
 }
 
-// Julkinen näkymä. Kuvien osoitteet ovat muotoa /p/<tunniste>/img/<tiedosto>, ja vain tämän sivun kuvat ovat saatavilla.
+// Julkinen näkymä. Kuvien osoitteet ovat muotoa /p/<tunniste>/img/<tiedosto> ja videoiden /p/<tunniste>/video/<tiedosto>,
+// ja vain tämän sivun sijoille päässeiden kuvat ja videot ovat saatavilla.
 function awardPublic(token) {
   const a = findAward(token);
   if (!a) return null;
   const pub = (photo) => (photo ? { ...photo, src: `/p/${token}/img/${photo.src.slice('/images/'.length)}` } : null);
+  const vids = (list) => (list || []).map((v) => ({ src: `/p/${token}/video/${v.file}`, poster: v.poster ? `/p/${token}/video/${v.poster}` : null, title: v.title || '', duration: v.duration || null }));
   if (a.hof) {
     const places = a.cat.nominees.filter((n) => hofPlace(n)).map((n) => ({
-      place: hofPlace(n), name: n.name, reason: n.reason || '', ...scoreOf(n), photo: db.settings.safeMode ? null : pub(photoOf(n.image, n.crop)),
+      place: hofPlace(n), name: n.name, reason: n.reason || '', ...scoreOf(n), photo: db.settings.safeMode ? null : pub(photoOf(n.image, n.crop)), videos: vids(n.videos),
     })).sort((x, y) => x.place - y.place);
     return { year: a.hof.year, name: a.cat.name, description: a.cat.description || '', published: true, archived: true, places };
   }
   const published = !!db.settings.awardsPublished;
   return {
     year: galaYear(), name: a.cat.name, description: a.cat.description || '', published, archived: false,
-    places: published ? placesFor(a.cat).map((x) => ({ place: x.place, name: nomName(x.n), reason: x.n.reason || '', ...scoreOf(x), photo: pub(nomPhoto(x.n)) })) : [],
+    places: published ? placesFor(a.cat).map((x) => ({ place: x.place, name: nomName(x.n), reason: x.n.reason || '', ...scoreOf(x), photo: pub(nomPhoto(x.n)), videos: vids(nomAwardVideos(x.n)) })) : [],
   };
 }
 
@@ -1890,6 +1919,14 @@ route('GET', '/api/award/:token', ({ user, params }) => {
   if (!a) fail(404, 'Palkintosivua ei löydy.');
   return { ...a, loggedIn: !!user };
 }, { auth: false });
+
+function serveAwardVideo(req, res, pathname) {
+  const [, , token, , name] = pathname.split('/');
+  const a = awardPublic(token);
+  const ok = a && VIDEO_NAME.test(name || '') && a.places.some((p) => (p.videos || []).some((v) => v.src.endsWith('/' + name) || (v.poster && v.poster.endsWith('/' + name))));
+  if (!ok) { res.writeHead(404); return res.end(); }
+  streamVideo(req, res, name, 'public, max-age=3600');
+}
 
 function serveAwardImage(res, pathname) {
   const [, , token, , name] = pathname.split('/');
@@ -2344,6 +2381,7 @@ const server = http.createServer(async (req, res) => {
   if (req.method === 'POST' && pathname === '/api/admin/videos/upload') return handleVideoUpload(req, res, new URL(req.url, 'http://x'), 'admin');
   if (req.method === 'POST' && pathname === '/api/videos/upload') return handleVideoUpload(req, res, new URL(req.url, 'http://x'), 'nominee');
   if (/^\/p\/[\w-]+\/img\//.test(pathname)) return serveAwardImage(res, pathname);
+  if (/^\/p\/[\w-]+\/video\//.test(pathname)) return serveAwardVideo(req, res, pathname);
   if (!pathname.startsWith('/api/')) return serveStatic(req, res, pathname);
 
   // Yksinkertainen CSRF-suoja: muuttavat pyynnöt vain JSON-muodossa samasta originista
